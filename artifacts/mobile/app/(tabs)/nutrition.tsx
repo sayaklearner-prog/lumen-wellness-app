@@ -16,6 +16,8 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as Haptics from "expo-haptics";
+import { FadeGlideView } from "@/components/motion/FadeGlideView";
+import { SkeletonCard } from "@/components/motion/SkeletonCard";
 import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
 import {
   useListMeals,
@@ -855,6 +857,7 @@ export default function NutritionScreen() {
           </TouchableOpacity>
         </View>
 
+        <FadeGlideView triggerKey={viewMode === "history" ? `history-${selectedDateKey}` : "today"}>
         {viewMode === "history" && (
           <View style={styles.pastDatesWrapper}>
             {availablePastDates.length === 0 ? (
@@ -1206,6 +1209,10 @@ export default function NutritionScreen() {
                   </View>
                 )}
               </View>
+            )}
+
+            {isScanning && (
+              <SkeletonCard height={96} lines={3} style={{ marginTop: 10 }} />
             )}
 
             {/* Action Bar / Error Banner when photo is selected but no result yet */}
@@ -1707,6 +1714,7 @@ export default function NutritionScreen() {
             );
           })}
         </View>
+        </FadeGlideView>
       </ScrollView>
 
       {/* ========================================================================= */}

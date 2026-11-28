@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Platform, View, Text, Image, ActivityIndicator } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Animated, Easing, Platform, StyleSheet, View, Text, Image } from "react-native";
 import { Stack, Slot, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -35,6 +35,82 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+const SPLASH_DOT_COUNT = 3;
+const SPLASH_USE_NATIVE_DRIVER = Platform.OS !== "web";
+
+/** Custom 3-dot staggered pulsing emerald loader for the Lumen OS splash overlay. */
+function SplashPulsingDots() {
+  const dots = useRef(
+    Array.from({ length: SPLASH_DOT_COUNT }, () => new Animated.Value(0))
+  ).current;
+
+  useEffect(() => {
+    const animations = dots.map((progress, index) =>
+      Animated.sequence([
+        Animated.delay(index * 160),
+        Animated.loop(
+          Animated.sequence([
+            Animated.timing(progress, {
+              toValue: 1,
+              duration: 420,
+              easing: Easing.inOut(Easing.ease),
+              useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
+            }),
+            Animated.timing(progress, {
+              toValue: 0,
+              duration: 420,
+              easing: Easing.inOut(Easing.ease),
+              useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
+            }),
+            Animated.delay(180),
+          ])
+        ),
+      ])
+    );
+
+    animations.forEach((anim) => anim.start());
+    return () => {
+      animations.forEach((anim) => anim.stop());
+    };
+  }, [dots]);
+
+  return (
+    <View
+      accessibilityRole="progressbar"
+      accessibilityLabel="Loading Lumen OS"
+      style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 20 }}
+    >
+      {dots.map((progress, index) => {
+        const opacity = progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0.3, 1],
+        });
+        const scale = progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0.75, 1.15],
+        });
+        return (
+          <Animated.View
+            key={index}
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: "#10b981",
+              opacity,
+              transform: [{ scale }],
+              shadowColor: "#10b981",
+              shadowOffset: { width: 0, height: 0 },
+              shadowOpacity: 0.7,
+              shadowRadius: 6,
+            }}
+          />
+        );
+      })}
+    </View>
+  );
+}
 
 function AuthGate() {
   const segments = useSegments();
@@ -164,30 +240,93 @@ function AuthGate() {
     return () => clearTimeout(timer);
   }, []);
 
-  if (
+  const showSplash =
     !authChecked ||
     (!isAuthenticated && segments[0] === "(tabs)") ||
-    (isAuthenticated && isLoading && !loadingTimedOut)
-  ) {
-    return (
-      <View style={{ flex: 1, backgroundColor: "#050b08", alignItems: "center", justifyContent: "center" }}>
-        <Image
-          source={require("../assets/icon.png")}
-          style={{ width: 68, height: 68, borderRadius: 18, marginBottom: 14 }}
-          resizeMode="cover"
-        />
-        <Text style={{ color: "#f8fafc", fontSize: 22, fontWeight: "900", letterSpacing: 1.5, marginBottom: 4 }}>
-          LUMEN OS
-        </Text>
-        <Text style={{ color: "#10b981", fontSize: 11, fontWeight: "600", marginBottom: 20 }}>
-          Bio-Intelligence Platform
-        </Text>
-        <ActivityIndicator size="small" color="#10b981" />
-      </View>
-    );
-  }
+    (isAuthenticated && isLoading && !loadingTimedOut);
 
-  return <Slot />;
+  const [splashMounted, setSplashMounted] = useState(true);
+  const splashOpacity = useRef(new Animated.Value(1)).current;
+  const splashScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (showSplash) {
+      setSplashMounted(true);
+      splashOpacity.setValue(1);
+      splashScale.setValue(1);
+      return;
+    }
+
+    const anim = Animated.parallel([
+      Animated.timing(splashOpacity, {
+        toValue: 0,
+        duration: 380,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(splashScale, {
+        toValue: 1.03,
+        duration: 380,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
+      }),
+    ]);
+
+    anim.start(({ finished }) => {
+      if (finished) {
+        setSplashMounted(false);
+      }
+    });
+
+    return () => {
+      anim.stop();
+    };
+  }, [showSplash, splashOpacity, splashScale]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: "#050b08" }}>
+      <Slot />
+      {splashMounted && (
+        <Animated.View
+          pointerEvents={showSplash ? "auto" : "none"}
+          style={[
+            StyleSheet.absoluteFillObject,
+            {
+              zIndex: 99999,
+              overflow: "hidden",
+              backgroundColor: "#050b08",
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: splashOpacity,
+            },
+          ]}
+        >
+          <Animated.View style={{ alignItems: "center", transform: [{ scale: splashScale }] }}>
+            <View style={{
+              shadowColor: "#10b981",
+              shadowOffset: { width: 0, height: 0 },
+              shadowOpacity: 0.35,
+              shadowRadius: 24,
+              elevation: 8,
+            }}>
+              <Image
+                source={require("../assets/icon.png")}
+                style={{ width: 72, height: 72, borderRadius: 20, marginBottom: 16 }}
+                resizeMode="cover"
+              />
+            </View>
+            <Text style={{ color: "#f8fafc", fontSize: 24, fontWeight: "900", letterSpacing: 2.0, marginBottom: 5 }}>
+              LUMEN OS
+            </Text>
+            <Text style={{ color: "#10b981", fontSize: 10, fontWeight: "700", letterSpacing: 1.8, marginBottom: 24, textTransform: "uppercase" }}>
+              Bio-Intelligence Platform
+            </Text>
+            <SplashPulsingDots />
+          </Animated.View>
+        </Animated.View>
+      )}
+    </View>
+  );
 }
 
 export default function RootLayout() {
