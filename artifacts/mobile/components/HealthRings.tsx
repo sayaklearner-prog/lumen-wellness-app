@@ -1,6 +1,8 @@
-import React from "react";
-import { View, StyleSheet, Text } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 interface HealthRingProps {
   size: number;
@@ -9,6 +11,7 @@ interface HealthRingProps {
   color: string;
   backgroundColor: string;
   icon?: string;
+  delay?: number;
 }
 
 export function HealthRing({
@@ -18,11 +21,28 @@ export function HealthRing({
   color,
   backgroundColor,
   icon,
+  delay = 0,
 }: HealthRingProps) {
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clampedPercentage = Math.min(100, Math.max(0, percentage));
-  const strokeDashoffset = circumference - (clampedPercentage / 100) * circumference;
+  const targetOffset = circumference - (clampedPercentage / 100) * circumference;
+
+  const animatedOffset = useRef(new Animated.Value(circumference)).current;
+
+  useEffect(() => {
+    const anim = Animated.timing(animatedOffset, {
+      toValue: targetOffset,
+      duration: 700,
+      delay,
+      easing: Easing.out(Easing.exp),
+      useNativeDriver: false,
+    });
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [targetOffset, delay, animatedOffset]);
 
   return (
     <View style={[styles.container, { width: size, height: size }]}>
@@ -37,14 +57,14 @@ export function HealthRing({
           fill="transparent"
         />
         {/* Foreground progress circle */}
-        <Circle
+        <AnimatedCircle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           stroke={color}
           strokeWidth={strokeWidth}
           strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
+          strokeDashoffset={animatedOffset}
           strokeLinecap="round"
           fill="transparent"
           transform={`rotate(-90 ${size / 2} ${size / 2})`}
@@ -80,6 +100,7 @@ export function MultiHealthRings({
         color="#10b981" // Emerald
         backgroundColor="rgba(16, 185, 129, 0.15)"
         icon="👟"
+        delay={0}
       />
       
       {/* Sleep Ring */}
@@ -91,6 +112,7 @@ export function MultiHealthRings({
           color="#3b82f6" // Blue
           backgroundColor="rgba(59, 130, 246, 0.15)"
           icon="🌙"
+          delay={150}
         />
       </View>
       
@@ -103,6 +125,7 @@ export function MultiHealthRings({
           color="#f59e0b" // Amber
           backgroundColor="rgba(245, 158, 11, 0.15)"
           icon="⚡"
+          delay={300}
         />
       </View>
     </View>

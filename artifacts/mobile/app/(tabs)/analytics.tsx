@@ -10,6 +10,9 @@ import {
   Share,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
+import * as Haptics from "expo-haptics";
+import { FadeGlideView } from "@/components/motion/FadeGlideView";
+import { SkeletonCard } from "@/components/motion/SkeletonCard";
 import {
   Sparkles,
   Flame,
@@ -417,7 +420,12 @@ export default function AnalyticsScreen() {
                 styles.horizonPill,
                 selectedHorizon === tab.id && styles.horizonPillActive,
               ]}
-              onPress={() => setSelectedHorizon(tab.id)}
+              onPress={() => {
+                if (Platform.OS !== "web") {
+                  try { Haptics.selectionAsync(); } catch {}
+                }
+                setSelectedHorizon(tab.id);
+              }}
             >
               <Text style={styles.horizonIcon}>{tab.icon}</Text>
               <Text
@@ -440,6 +448,7 @@ export default function AnalyticsScreen() {
         removeClippedSubviews={Platform.OS === "android"}
         overScrollMode="never"
       >
+        <FadeGlideView triggerKey={selectedHorizon}>
         {/* ========================================================= */}
         {/* CLINICAL TIME-IN-RANGE (TIR) & VITALS HUD STRIP           */}
         {/* ========================================================= */}
@@ -1238,15 +1247,23 @@ export default function AnalyticsScreen() {
               </View>
 
               {isGeneratingAi && (
-                <View style={styles.aiGeneratingBanner}>
-                  <ActivityIndicator size="small" color="#10b981" />
-                  <View style={{ flex: 1, marginLeft: 8 }}>
-                    <Text style={styles.aiGeneratingBannerTitle}>Querying Google Gemini Bio-Engine...</Text>
-                    <Text style={styles.aiGeneratingBannerSub}>
-                      Synthesizing biomarkers, leucine saturation, glymphatic sleep debt, and metabolic energy flux.
-                    </Text>
+                <>
+                  <View style={styles.aiGeneratingBanner}>
+                    <ActivityIndicator size="small" color="#10b981" />
+                    <View style={{ flex: 1, marginLeft: 8 }}>
+                      <Text style={styles.aiGeneratingBannerTitle}>Querying Google Gemini Bio-Engine...</Text>
+                      <Text style={styles.aiGeneratingBannerSub}>
+                        Synthesizing biomarkers, leucine saturation, glymphatic sleep debt, and metabolic energy flux.
+                      </Text>
+                    </View>
                   </View>
-                </View>
+                  {!aiInsights?.movement && (
+                    <View style={{ gap: 10, marginBottom: 12 }}>
+                      <SkeletonCard height={84} lines={3} />
+                      <SkeletonCard height={84} lines={3} />
+                    </View>
+                  )}
+                </>
               )}
 
               {aiInsights?.movement && (
@@ -1436,6 +1453,7 @@ export default function AnalyticsScreen() {
             </View>
           </View>
         )}
+        </FadeGlideView>
       </ScrollView>
     </View>
   );

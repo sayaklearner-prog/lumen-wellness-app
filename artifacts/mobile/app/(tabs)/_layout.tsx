@@ -1,8 +1,18 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { Tabs, useRouter } from "expo-router";
-import { Platform, View, Text, StyleSheet, Pressable } from "react-native";
+import {
+  Animated,
+  Easing,
+  LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import * as Haptics from "expo-haptics";
 import { 
   LayoutGrid, 
   Sparkles, 
@@ -78,16 +88,138 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
   const insets = useSafeAreaInsets();
   // STRICT FILTER: Only include the 4 allowed primary tabs
   const validRoutes = state.routes.filter((route) => route.name in PRIMARY_TABS);
-  const bottomInset = Platform.OS === "ios" 
-    ? Math.max(insets.bottom, 20) 
+  const bottomInset = Platform.OS === "ios"
+    ? Math.max(insets.bottom, 20)
     : Math.max(insets.bottom + 12, 18);
+
+  const activeRouteName = state.routes[state.index]?.name;
+  const isPrimaryActive = Boolean(activeRouteName && activeRouteName in PRIMARY_TABS);
+
+  const layoutsRef = useRef<Record<string, { x: number; width: number }>>({});
+  const pillX = useRef(new Animated.Value(0)).current;
+  const pillW = useRef(new Animated.Value(0)).current;
+  const pillOpacity = useRef(new Animated.Value(0)).current;
+  const pillScale = useRef(new Animated.Value(1)).current;
+  const labelOpacity = useRef(new Animated.Value(1)).current;
+  const pillInitializedRef = useRef(false);
+  const prevActiveRouteRef = useRef<string | undefined>(undefined);
+  const pillMoveAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const pillPopAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  const triggerPillPop = useCallback(() => {
+    pillPopAnimRef.current?.stop();
+    pillScale.setValue(1);
+    const popAnim = Animated.sequence([
+      Animated.delay(90),
+      Animated.timing(pillScale, {
+        toValue: 1.06,
+        duration: 110,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }),
+      Animated.spring(pillScale, {
+        toValue: 1,
+        tension: 260,
+        friction: 14,
+        useNativeDriver: false,
+      }),
+    ]);
+    pillPopAnimRef.current = popAnim;
+    popAnim.start();
+  }, [pillScale]);
+
+  const animatePillTo = useCallback(
+    (routeName: string) => {
+      const rect = layoutsRef.current[routeName];
+      if (!rect) return;
+
+      if (!pillInitializedRef.current) {
+        pillInitializedRef.current = true;
+        pillX.setValue(rect.x);
+        pillW.setValue(rect.width);
+        pillOpacity.setValue(1);
+        return;
+      }
+
+      pillMoveAnimRef.current?.stop();
+      const moveAnim = Animated.parallel([
+        Animated.spring(pillX, {
+          toValue: rect.x,
+          tension: 170,
+          friction: 18,
+          useNativeDriver: false,
+        }),
+        Animated.spring(pillW, {
+          toValue: rect.width,
+          tension: 170,
+          friction: 18,
+          useNativeDriver: false,
+        }),
+        Animated.timing(pillOpacity, {
+          toValue: 1,
+          duration: 160,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }),
+      ]);
+      pillMoveAnimRef.current = moveAnim;
+      moveAnim.start();
+    },
+    [pillX, pillW, pillOpacity]
+  );
+
+  useEffect(() => {
+    if (!isPrimaryActive || !activeRouteName) {
+      prevActiveRouteRef.current = undefined;
+      pillPopAnimRef.current?.stop();
+      pillScale.setValue(1);
+      Animated.timing(pillOpacity, {
+        toValue: 0,
+        duration: 150,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+      return;
+    }
+
+    const didSwitchTab =
+      pillInitializedRef.current &&
+      prevActiveRouteRef.current !== activeRouteName;
+    prevActiveRouteRef.current = activeRouteName;
+
+    labelOpacity.setValue(0);
+    Animated.timing(labelOpacity, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+
+    animatePillTo(activeRouteName);
+    if (didSwitchTab) {
+      triggerPillPop();
+    }
+  }, [activeRouteName, isPrimaryActive, animatePillTo, triggerPillPop, pillOpacity, pillScale, labelOpacity]);
 
   return (
     <View style={[styles.floatingBarWrapper, { bottom: bottomInset }]} pointerEvents="box-none">
       <View style={styles.floatingBar} renderToHardwareTextureAndroid={true}>
+        <View style={styles.slidingPillTrack} pointerEvents="none">
+          <Animated.View
+            style={[
+              styles.slidingPill,
+              {
+                width: pillW,
+                opacity: pillOpacity,
+                transform: [{ translateX: pillX }, { scale: pillScale }],
+              },
+            ]}
+          />
+        </View>
+
         {validRoutes.map((route) => {
           const tabConfig = PRIMARY_TABS[route.name];
-          const isFocused = state.routes[state.index]?.name === route.name;
+          const isFocused = activeRouteName === route.name;
 
           const onPress = () => {
             const event = navigation.emit({
@@ -97,27 +229,50 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
             });
 
             if (!isFocused && !event.defaultPrevented) {
+              if (Platform.OS !== "web") {
+                try {
+                  Haptics.selectionAsync();
+                } catch {}
+              }
               recordTabVisit(route.name);
               navigation.navigate(route.name);
+            }
+          };
+
+          const onSlotLayout = (e: LayoutChangeEvent) => {
+            const { x, width } = e.nativeEvent.layout;
+            const prev = layoutsRef.current[route.name];
+            layoutsRef.current[route.name] = { x, width };
+
+            if (
+              isFocused &&
+              (!prev ||
+                Math.abs(prev.x - x) > 0.5 ||
+                Math.abs(prev.width - width) > 0.5)
+            ) {
+              animatePillTo(route.name);
             }
           };
 
           return (
             <Pressable
               key={route.key}
+              onLayout={onSlotLayout}
               onPress={onPress}
               accessibilityRole="button"
               accessibilityState={isFocused ? { selected: true } : {}}
               style={({ pressed }) => [
                 styles.tabPressable,
-                pressed && { opacity: 0.8, transform: [{ scale: 0.97 }] },
+                pressed && { opacity: 0.84, transform: [{ scale: 0.965 }] },
               ]}
             >
               {isFocused ? (
-                /* Active: Smooth rounded white capsule pill with dark icon & bold text */
-                <View style={styles.activeCapsulePill}>
+                /* Active: Icon & label sit cleanly over the sliding white capsule pill */
+                <View style={styles.activeCapsuleSlot}>
                   {tabConfig.icon("#0b1612", true)}
-                  <Text style={styles.activeCapsuleText}>{tabConfig.label}</Text>
+                  <Animated.Text style={[styles.activeCapsuleText, { opacity: labelOpacity }]}>
+                    {tabConfig.label}
+                  </Animated.Text>
                 </View>
               ) : (
                 /* Inactive: Clean round touch target with glass ring & bright crisp icon */
@@ -161,6 +316,31 @@ function TabsContent() {
         tabBar={(props) => <FloatingCapsuleTabBar {...props} />}
         screenOptions={{
           headerShown: false,
+          animation: "fade",
+          sceneStyle: { backgroundColor: THEME.colors.bgSolid },
+          transitionSpec: {
+            animation: "timing",
+            config: {
+              duration: 210,
+              easing: Easing.out(Easing.cubic),
+            },
+          },
+          sceneStyleInterpolator: ({ current }) => ({
+            sceneStyle: {
+              opacity: current.progress.interpolate({
+                inputRange: [-1, 0, 1],
+                outputRange: [0, 1, 0],
+              }),
+              transform: [
+                {
+                  translateY: current.progress.interpolate({
+                    inputRange: [-1, 0, 1],
+                    outputRange: [8, 0, 8],
+                  }),
+                },
+              ],
+            },
+          }),
         }}
       >
         <Tabs.Screen
@@ -264,23 +444,34 @@ const styles = StyleSheet.create({
     elevation: 12,
   },
   tabPressable: {
+    zIndex: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  activeCapsulePill: {
+  slidingPillTrack: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: "center",
+  },
+  slidingPill: {
+    position: "absolute",
+    left: 0,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#ffffff",
+    shadowColor: "#10b981",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  activeCapsuleSlot: {
     height: 48,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#ffffff",
     borderRadius: 24,
     paddingHorizontal: 18,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.20,
-    shadowRadius: 6,
-    elevation: 4,
   },
   activeCapsuleText: {
     color: "#0b1612",
@@ -294,8 +485,8 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.12)",
+    borderColor: "rgba(255, 255, 255, 0.14)",
   },
 });

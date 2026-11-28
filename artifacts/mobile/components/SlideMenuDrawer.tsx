@@ -21,6 +21,7 @@ import { getStoredGoogleUser, GoogleUser } from "@/services/googleAuth";
 import { GoogleIcon } from "@/components/GoogleIcon";
 import THEME from "@/constants/theme";
 import { registerBackHandler } from "@/services/backNavigation";
+import { PressableScale } from "@/components/motion/PressableScale";
 import {
   LayoutGrid,
   Sparkles,
@@ -230,7 +231,8 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
           <Text style={styles.sectionHeading}>MODULES & TELEMETRY</Text>
 
           {/* Wearable Bluetooth Sync (OpenStrap Edge) */}
-          <Pressable
+          <PressableScale
+            haptic="light"
             style={[
               styles.navItemCard,
               pathname?.includes("activity") && styles.navItemCardActive,
@@ -250,10 +252,11 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navSub}>Oura, Whoop, Garmin, Mi Band & Rings</Text>
             </View>
             <ChevronRight size={16} color="#475569" />
-          </Pressable>
+          </PressableScale>
 
           {/* Reminders & Alarms (New Dedicated Alarm Screen) */}
-          <Pressable
+          <PressableScale
+            haptic="light"
             style={[
               styles.navItemCard,
               pathname?.includes("reminders") && styles.navItemCardActive,
@@ -268,10 +271,11 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navSub}>Ringing chimes, wakeups & smart nudges</Text>
             </View>
             <ChevronRight size={16} color="#475569" />
-          </Pressable>
+          </PressableScale>
 
           {/* Analytics Item */}
-          <Pressable
+          <PressableScale
+            haptic="light"
             style={[
               styles.navItemCard,
               pathname?.includes("analytics") && styles.navItemCardActive,
@@ -286,10 +290,11 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navSub}>Score trends, telemetry & 30-day radar</Text>
             </View>
             <ChevronRight size={16} color="#475569" />
-          </Pressable>
+          </PressableScale>
 
           {/* Safety Item */}
-          <Pressable
+          <PressableScale
+            haptic="light"
             style={[
               styles.navItemCard,
               pathname?.includes("safety") && styles.navItemCardActive,
@@ -304,10 +309,11 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navSub}>Emergency profile, allergies & protocols</Text>
             </View>
             <ChevronRight size={16} color="#475569" />
-          </Pressable>
+          </PressableScale>
 
           {/* Achievements & Badges Item */}
-          <Pressable
+          <PressableScale
+            haptic="light"
             style={[
               styles.navItemCard,
               pathname?.includes("achievements") && styles.navItemCardActive,
@@ -327,10 +333,11 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navSub}>Consistency streaks, tiers & rewards</Text>
             </View>
             <ChevronRight size={16} color="#475569" />
-          </Pressable>
+          </PressableScale>
 
           {/* Settings Item */}
-          <Pressable
+          <PressableScale
+            haptic="light"
             style={[
               styles.navItemCard,
               pathname?.includes("profile") && styles.navItemCardActive,
@@ -345,62 +352,66 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navSub}>Profile, targets, permissions & security</Text>
             </View>
             <ChevronRight size={16} color="#475569" />
-          </Pressable>
+          </PressableScale>
 
           {/* SECTION 2: CORE TRACKERS */}
           <Text style={[styles.sectionHeading, { marginTop: 20 }]}>DAILY TRACKERS</Text>
 
           <View style={styles.quickGrid}>
-            <Pressable
+            <PressableScale
+              haptic="light"
               style={styles.quickCard}
               onPress={() => handleNavigate("/(tabs)")}
             >
               <LayoutGrid size={18} color="#10b981" />
               <Text style={styles.quickLabel}>Today</Text>
-            </Pressable>
+            </PressableScale>
 
-            <Pressable
+            <PressableScale
+              haptic="light"
               style={styles.quickCard}
               onPress={() => handleNavigate("/(tabs)/coach")}
             >
               <Sparkles size={18} color="#10b981" />
               <Text style={styles.quickLabel}>AI Coach</Text>
-            </Pressable>
+            </PressableScale>
 
-            <Pressable
+            <PressableScale
+              haptic="light"
               style={styles.quickCard}
               onPress={() => handleNavigate("/(tabs)/nutrition")}
             >
               <Utensils size={18} color="#10b981" />
               <Text style={styles.quickLabel}>Nutrition</Text>
-            </Pressable>
+            </PressableScale>
 
-            <Pressable
+            <PressableScale
+              haptic="light"
               style={styles.quickCard}
               onPress={() => handleNavigate("/(tabs)/activity")}
             >
               <Activity size={18} color="#10b981" />
               <Text style={styles.quickLabel}>Activity</Text>
-            </Pressable>
+            </PressableScale>
           </View>
 
           {/* SECTION 3: SYSTEM ACTIONS */}
           <Text style={[styles.sectionHeading, { marginTop: 22 }]}>SYSTEM & DEVICES</Text>
 
-          <Pressable style={styles.actionRow} onPress={handleForceSync}>
+          <PressableScale haptic="light" style={styles.actionRow} onPress={handleForceSync}>
             <RefreshCw size={15} color="#10b981" style={{ marginRight: 10 }} />
             <Text style={styles.actionText}>Force Wearable Sync</Text>
-          </Pressable>
+          </PressableScale>
 
-          <Pressable style={styles.actionRow} onPress={handleRerunSetup}>
+          <PressableScale haptic="light" style={styles.actionRow} onPress={handleRerunSetup}>
             <Sliders size={15} color="#10b981" style={{ marginRight: 10 }} />
             <Text style={styles.actionText}>Re-run Setup Wizard (4 Steps)</Text>
-          </Pressable>
+          </PressableScale>
 
-          <Pressable style={[styles.actionRow, styles.logoutRow]} onPress={handleLogout}>
+          <PressableScale haptic="medium" style={[styles.actionRow, styles.logoutRow]} onPress={handleLogout}>
             <LogOut size={15} color="#ef4444" style={{ marginRight: 10 }} />
             <Text style={[styles.actionText, { color: "#ef4444" }]}>Logout Session</Text>
-          </Pressable>
+          </PressableScale>
 
           <View style={{ alignItems: "center", marginTop: 24, marginBottom: 12 }}>
             <Image

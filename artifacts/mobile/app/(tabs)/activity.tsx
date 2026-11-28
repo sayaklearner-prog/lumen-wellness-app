@@ -31,6 +31,8 @@ import {
 import { nativeStepCounter } from "@/services/nativeStepCounter";
 import THEME from "@/constants/theme";
 import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
+import * as Haptics from "expo-haptics";
+import { FadeGlideView } from "@/components/motion/FadeGlideView";
 
 // Standard MET table for manual logging catalog
 interface WorkoutPreset {
@@ -532,7 +534,12 @@ export default function ActivityScreen() {
         <View style={styles.tabBar}>
           <Pressable
             style={[styles.tabItem, activeMainTab === "watch" && styles.tabItemActive]}
-            onPress={() => setActiveMainTab("watch")}
+            onPress={() => {
+              if (Platform.OS !== "web") {
+                try { Haptics.selectionAsync(); } catch {}
+              }
+              setActiveMainTab("watch");
+            }}
           >
             <Watch size={14} color={activeMainTab === "watch" ? "#10b981" : "#64748b"} />
             <Text style={[styles.tabText, activeMainTab === "watch" && styles.tabTextActive]} numberOfLines={1}>
@@ -542,7 +549,12 @@ export default function ActivityScreen() {
 
           <Pressable
             style={[styles.tabItem, activeMainTab === "wearable" && styles.tabItemActive]}
-            onPress={() => setActiveMainTab("wearable")}
+            onPress={() => {
+              if (Platform.OS !== "web") {
+                try { Haptics.selectionAsync(); } catch {}
+              }
+              setActiveMainTab("wearable");
+            }}
           >
             <Bluetooth size={14} color={activeMainTab === "wearable" ? "#10b981" : "#64748b"} />
             <Text style={[styles.tabText, activeMainTab === "wearable" && styles.tabTextActive]} numberOfLines={1}>
@@ -555,7 +567,12 @@ export default function ActivityScreen() {
 
           <Pressable
             style={[styles.tabItem, activeMainTab === "catalog" && styles.tabItemActive]}
-            onPress={() => setActiveMainTab("catalog")}
+            onPress={() => {
+              if (Platform.OS !== "web") {
+                try { Haptics.selectionAsync(); } catch {}
+              }
+              setActiveMainTab("catalog");
+            }}
           >
             <Dumbbell size={14} color={activeMainTab === "catalog" ? "#10b981" : "#64748b"} />
             <Text style={[styles.tabText, activeMainTab === "catalog" && styles.tabTextActive]} numberOfLines={1}>
@@ -565,7 +582,12 @@ export default function ActivityScreen() {
 
           <Pressable
             style={[styles.tabItem, activeMainTab === "strain" && styles.tabItemActive]}
-            onPress={() => setActiveMainTab("strain")}
+            onPress={() => {
+              if (Platform.OS !== "web") {
+                try { Haptics.selectionAsync(); } catch {}
+              }
+              setActiveMainTab("strain");
+            }}
           >
             <Gauge size={14} color={activeMainTab === "strain" ? "#10b981" : "#64748b"} />
             <Text style={[styles.tabText, activeMainTab === "strain" && styles.tabTextActive]} numberOfLines={1}>
@@ -582,6 +604,7 @@ export default function ActivityScreen() {
         removeClippedSubviews={Platform.OS === "android"}
         overScrollMode="never"
       >
+        <FadeGlideView triggerKey={activeMainTab}>
         {/* ========================================================================= */}
         {/* TAB 1: FITNESS WATCH INTERFACE (ACCELEROMETER + GYROSCOPE REAL-TIME HUD) */}
         {/* ========================================================================= */}
@@ -1605,6 +1628,7 @@ export default function ActivityScreen() {
             </View>
           )}
         </View>
+        </FadeGlideView>
       </ScrollView>
 
       {/* ========================================================================= */}

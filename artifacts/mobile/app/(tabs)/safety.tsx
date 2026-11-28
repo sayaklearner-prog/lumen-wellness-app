@@ -13,6 +13,8 @@ import {
   Share,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
+import * as Haptics from "expo-haptics";
+import { FadeGlideView } from "@/components/motion/FadeGlideView";
 import {
   ShieldAlert,
   PhoneCall,
@@ -692,7 +694,12 @@ export default function SafetyScreen() {
         <View style={styles.segmentContainer}>
           <Pressable
             style={[styles.segmentBtn, activeSection === "contacts" && styles.segmentBtnActive]}
-            onPress={() => setActiveSection("contacts")}
+            onPress={() => {
+              if (Platform.OS !== "web") {
+                try { Haptics.selectionAsync(); } catch {}
+              }
+              setActiveSection("contacts");
+            }}
           >
             <Phone size={13} color={activeSection === "contacts" ? "#10b981" : "#64748b"} />
             <Text
@@ -708,7 +715,12 @@ export default function SafetyScreen() {
 
           <Pressable
             style={[styles.segmentBtn, activeSection === "medical_id" && styles.segmentBtnActive]}
-            onPress={() => setActiveSection("medical_id")}
+            onPress={() => {
+              if (Platform.OS !== "web") {
+                try { Haptics.selectionAsync(); } catch {}
+              }
+              setActiveSection("medical_id");
+            }}
           >
             <Heart size={13} color={activeSection === "medical_id" ? "#10b981" : "#64748b"} />
             <Text
@@ -724,7 +736,12 @@ export default function SafetyScreen() {
 
           <Pressable
             style={[styles.segmentBtn, activeSection === "rx_shield" && styles.segmentBtnActive]}
-            onPress={() => setActiveSection("rx_shield")}
+            onPress={() => {
+              if (Platform.OS !== "web") {
+                try { Haptics.selectionAsync(); } catch {}
+              }
+              setActiveSection("rx_shield");
+            }}
           >
             <Shield size={13} color={activeSection === "rx_shield" ? (rxSafety.overallStatus === "critical" ? "#ef4444" : "#10b981") : "#64748b"} />
             <Text
@@ -739,6 +756,7 @@ export default function SafetyScreen() {
           </Pressable>
         </View>
 
+        <FadeGlideView triggerKey={activeSection}>
         {/* ========================================================================= */}
         {/* SECTION 1: EMERGENCY CONTACTS & DIALER */}
         {/* ========================================================================= */}
@@ -1303,6 +1321,7 @@ export default function SafetyScreen() {
             )}
           </View>
         )}
+        </FadeGlideView>
 
         {/* ========================================================================= */}
         {/* FIRST RESPONDER CREDENTIALS & PHYSICAL PASSPORT CARDS                      */}
