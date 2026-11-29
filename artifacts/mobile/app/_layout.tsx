@@ -1,25 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, Platform, StyleSheet, View, Text, Image } from "react-native";
-import { Stack, Slot, useRouter, useSegments } from "expo-router";
-import { StatusBar } from "expo-status-bar";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Slot, useRouter, useSegments } from "expo-router";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useGetMyProfile, getGetMyProfileQueryKey, setBaseUrl } from "@workspace/api-client-react";
-import { useQueryClient } from "@tanstack/react-query";
 import { storage } from "@/services/storage";
 import "@/services/backNavigation";
+
+const IS_WEB = Platform.OS === "web";
 
 // Resolve backend API URL
 function getBaseApiUrl() {
   if (typeof window !== "undefined") {
-    // browser environments
     if (process.env.EXPO_PUBLIC_API_URL) {
       return process.env.EXPO_PUBLIC_API_URL;
     }
-    // When running on Render web service directly, use window.location.origin
     if (window.location.hostname.includes("onrender.com")) {
       return window.location.origin;
     }
-    // When running on Vercel, localhost, or any other web host, connect to Render backend
     return "https://lumen-wellness-app.onrender.com";
   }
   return "https://lumen-wellness-app.onrender.com";
@@ -36,13 +33,62 @@ const queryClient = new QueryClient({
   },
 });
 
-const SPLASH_DOT_COUNT = 3;
-const SPLASH_USE_NATIVE_DRIVER = Platform.OS !== "web";
+let splashCssInjected = false;
+function injectSplashCSS() {
+  if (splashCssInjected || !IS_WEB || typeof document === "undefined") return;
+  splashCssInjected = true;
+  const style = document.createElement("style");
+  style.id = "lumen-splash-dots";
+  style.textContent = `
+    @keyframes lumenDotPulse {
+      0%, 100% { opacity: 0.3; transform: scale3d(0.75, 0.75, 1); }
+      50%      { opacity: 1;   transform: scale3d(1.15, 1.15, 1); }
+    }
+    .lumen-splash-dot {
+      width: 8px; height: 8px; border-radius: 4px;
+      background-color: #10b981;
+      box-shadow: 0 0 6px rgba(16, 185, 129, 0.7);
+      will-change: opacity, transform;
+    }
+    .lumen-splash-dot-0 { animation: lumenDotPulse 1.02s cubic-bezier(0.4,0,0.6,1) 0ms infinite; }
+    .lumen-splash-dot-1 { animation: lumenDotPulse 1.02s cubic-bezier(0.4,0,0.6,1) 160ms infinite; }
+    .lumen-splash-dot-2 { animation: lumenDotPulse 1.02s cubic-bezier(0.4,0,0.6,1) 320ms infinite; }
+    .lumen-splash-overlay-out {
+      animation: lumenSplashBackdropOut 380ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    }
+    @keyframes lumenSplashBackdropOut {
+      from { opacity: 1; }
+      to   { opacity: 0; }
+    }
+    .lumen-splash-content-out {
+      animation: lumenSplashZoomOut 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes lumenSplashZoomOut {
+      from { transform: scale3d(1, 1, 1); }
+      to   { transform: scale3d(1.03, 1.03, 1); }
+    }
+  `;
+  document.head.appendChild(style);
+}
 
-/** Custom 3-dot staggered pulsing emerald loader for the Lumen OS splash overlay. */
-function SplashPulsingDots() {
+function SplashPulsingDotsWeb() {
+  injectSplashCSS();
+  return (
+    <View
+      accessibilityRole="progressbar"
+      accessibilityLabel="Loading Lumen OS"
+      style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 20 }}
+    >
+      <div className="lumen-splash-dot lumen-splash-dot-0" />
+      <div className="lumen-splash-dot lumen-splash-dot-1" />
+      <div className="lumen-splash-dot lumen-splash-dot-2" />
+    </View>
+  );
+}
+
+function SplashPulsingDotsNative() {
   const dots = useRef(
-    Array.from({ length: SPLASH_DOT_COUNT }, () => new Animated.Value(0))
+    Array.from({ length: 3 }, () => new Animated.Value(0))
   ).current;
 
   useEffect(() => {
@@ -55,13 +101,13 @@ function SplashPulsingDots() {
               toValue: 1,
               duration: 420,
               easing: Easing.inOut(Easing.ease),
-              useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
+              useNativeDriver: true,
             }),
             Animated.timing(progress, {
               toValue: 0,
               duration: 420,
               easing: Easing.inOut(Easing.ease),
-              useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
+              useNativeDriver: true,
             }),
             Animated.delay(180),
           ])
@@ -112,6 +158,164 @@ function SplashPulsingDots() {
   );
 }
 
+function SplashBrandLockup() {
+  return (
+    <>
+      <View
+        style={{
+          shadowColor: "#10b981",
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0.35,
+          shadowRadius: 24,
+          elevation: 8,
+        }}
+      >
+        <Image
+          source={require("../assets/icon.png")}
+          style={{ width: 72, height: 72, borderRadius: 20, marginBottom: 16 }}
+          resizeMode="cover"
+        />
+      </View>
+      <Text
+        style={{
+          color: "#f8fafc",
+          fontSize: 24,
+          fontWeight: "900",
+          letterSpacing: 2.0,
+          marginBottom: 5,
+        }}
+      >
+        LUMEN OS
+      </Text>
+      <Text
+        style={{
+          color: "#10b981",
+          fontSize: 10,
+          fontWeight: "700",
+          letterSpacing: 1.8,
+          marginBottom: 24,
+          textTransform: "uppercase",
+        }}
+      >
+        Bio-Intelligence Platform
+      </Text>
+      {IS_WEB ? <SplashPulsingDotsWeb /> : <SplashPulsingDotsNative />}
+    </>
+  );
+}
+
+function SplashOverlayWeb({ showSplash }: { showSplash: boolean }) {
+  injectSplashCSS();
+  const [splashMounted, setSplashMounted] = useState(true);
+  const [exiting, setExiting] = useState(false);
+
+  useEffect(() => {
+    if (showSplash) {
+      setSplashMounted(true);
+      setExiting(false);
+      return;
+    }
+    setExiting(true);
+    const timer = setTimeout(() => setSplashMounted(false), 390);
+    return () => clearTimeout(timer);
+  }, [showSplash]);
+
+  if (!splashMounted) return null;
+
+  return (
+    <div
+      className={exiting ? "lumen-splash-overlay-out" : undefined}
+      style={{
+        position: "absolute",
+        inset: 0,
+        zIndex: 99999,
+        overflow: "hidden",
+        backgroundColor: "#050b08",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        pointerEvents: showSplash ? "auto" : "none",
+        willChange: "opacity",
+      }}
+    >
+      <div
+        className={exiting ? "lumen-splash-content-out" : undefined}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          willChange: "transform",
+        }}
+      >
+        <SplashBrandLockup />
+      </div>
+    </div>
+  );
+}
+
+function SplashOverlayNative({ showSplash }: { showSplash: boolean }) {
+  const [splashMounted, setSplashMounted] = useState(true);
+  const splashOpacity = useRef(new Animated.Value(1)).current;
+  const splashScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (showSplash) {
+      setSplashMounted(true);
+      splashOpacity.setValue(1);
+      splashScale.setValue(1);
+      return;
+    }
+
+    const anim = Animated.parallel([
+      Animated.timing(splashOpacity, {
+        toValue: 0,
+        duration: 380,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(splashScale, {
+        toValue: 1.03,
+        duration: 380,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+
+    anim.start(({ finished }) => {
+      if (finished) {
+        setSplashMounted(false);
+      }
+    });
+
+    return () => {
+      anim.stop();
+    };
+  }, [showSplash, splashOpacity, splashScale]);
+
+  if (!splashMounted) return null;
+
+  return (
+    <Animated.View
+      pointerEvents={showSplash ? "auto" : "none"}
+      style={[
+        StyleSheet.absoluteFillObject,
+        {
+          zIndex: 99999,
+          overflow: "hidden",
+          backgroundColor: "#050b08",
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: splashOpacity,
+        },
+      ]}
+    >
+      <Animated.View style={{ alignItems: "center", transform: [{ scale: splashScale }] }}>
+        <SplashBrandLockup />
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 function AuthGate() {
   const segments = useSegments();
   const router = useRouter();
@@ -119,11 +323,13 @@ function AuthGate() {
   const [authChecked, setAuthChecked] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
-  // Synchronize and verify auth state from storage
   const verifyAuth = async (): Promise<boolean> => {
     try {
       const token = await storage.getItem("lumen_auth_token");
-      const webAuth = Platform.OS === "web" && typeof localStorage !== "undefined" && localStorage.getItem("lumen_authenticated") === "true";
+      const webAuth =
+        IS_WEB &&
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem("lumen_authenticated") === "true";
       const authenticated = token === "authenticated" || webAuth;
 
       setIsAuthenticated(authenticated);
@@ -141,12 +347,11 @@ function AuthGate() {
       queryKey: getGetMyProfileQueryKey(),
       enabled: isAuthenticated,
       retry: 2,
-    }
+    },
   });
 
-  // Run on initial mount (with offline sync setup and font initialization)
   useEffect(() => {
-    if (Platform.OS === "web" && typeof document !== "undefined") {
+    if (IS_WEB && typeof document !== "undefined") {
       try {
         if (!document.getElementById("lumen-google-fonts")) {
           const fontLink = document.createElement("link");
@@ -171,7 +376,7 @@ function AuthGate() {
       } catch {}
     }
 
-    if (Platform.OS !== "web") {
+    if (!IS_WEB) {
       try {
         const { setupOfflineSync } = require("@/services/sync");
         setupOfflineSync(() => {
@@ -182,7 +387,6 @@ function AuthGate() {
     verifyAuth();
   }, []);
 
-  // Run navigation evaluation whenever route segments or profile change
   useEffect(() => {
     async function evaluateNavigation() {
       const authenticated = await verifyAuth();
@@ -199,14 +403,14 @@ function AuthGate() {
         return;
       }
 
-      // If user is actively inside the onboarding flow to enter personal details, NEVER kick them out!
       if (inOnboarding) {
         return;
       }
 
-      // If user initiated entering personal details from cover page or profile settings
       const inOnboardingProcess =
-        (Platform.OS === "web" && typeof localStorage !== "undefined" && localStorage.getItem("lumen_in_onboarding") === "true") ||
+        (IS_WEB &&
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem("lumen_in_onboarding") === "true") ||
         (await storage.getItem("lumen_in_onboarding")) === "true";
 
       if (inOnboardingProcess) {
@@ -215,7 +419,9 @@ function AuthGate() {
       }
 
       const localOnboardingDone =
-        (Platform.OS === "web" && typeof localStorage !== "undefined" && localStorage.getItem("lumen_onboarding_completed") === "true") ||
+        (IS_WEB &&
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem("lumen_onboarding_completed") === "true") ||
         (await storage.getItem("lumen_onboarding_completed")) === "true";
 
       const onboardingComplete = (profile as any)?.onboardingComplete ?? localOnboardingDone;
@@ -223,7 +429,6 @@ function AuthGate() {
       if (!onboardingComplete && !localOnboardingDone) {
         router.replace("/(auth)/onboarding");
       } else {
-        // Only redirect to tabs if user is on the welcome cover page
         if (inAuthGroup) {
           router.replace("/(tabs)");
         }
@@ -245,85 +450,13 @@ function AuthGate() {
     (!isAuthenticated && segments[0] === "(tabs)") ||
     (isAuthenticated && isLoading && !loadingTimedOut);
 
-  const [splashMounted, setSplashMounted] = useState(true);
-  const splashOpacity = useRef(new Animated.Value(1)).current;
-  const splashScale = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (showSplash) {
-      setSplashMounted(true);
-      splashOpacity.setValue(1);
-      splashScale.setValue(1);
-      return;
-    }
-
-    const anim = Animated.parallel([
-      Animated.timing(splashOpacity, {
-        toValue: 0,
-        duration: 380,
-        easing: Easing.inOut(Easing.cubic),
-        useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
-      }),
-      Animated.timing(splashScale, {
-        toValue: 1.03,
-        duration: 380,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: SPLASH_USE_NATIVE_DRIVER,
-      }),
-    ]);
-
-    anim.start(({ finished }) => {
-      if (finished) {
-        setSplashMounted(false);
-      }
-    });
-
-    return () => {
-      anim.stop();
-    };
-  }, [showSplash, splashOpacity, splashScale]);
-
   return (
     <View style={{ flex: 1, backgroundColor: "#050b08" }}>
       <Slot />
-      {splashMounted && (
-        <Animated.View
-          pointerEvents={showSplash ? "auto" : "none"}
-          style={[
-            StyleSheet.absoluteFillObject,
-            {
-              zIndex: 99999,
-              overflow: "hidden",
-              backgroundColor: "#050b08",
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: splashOpacity,
-            },
-          ]}
-        >
-          <Animated.View style={{ alignItems: "center", transform: [{ scale: splashScale }] }}>
-            <View style={{
-              shadowColor: "#10b981",
-              shadowOffset: { width: 0, height: 0 },
-              shadowOpacity: 0.35,
-              shadowRadius: 24,
-              elevation: 8,
-            }}>
-              <Image
-                source={require("../assets/icon.png")}
-                style={{ width: 72, height: 72, borderRadius: 20, marginBottom: 16 }}
-                resizeMode="cover"
-              />
-            </View>
-            <Text style={{ color: "#f8fafc", fontSize: 24, fontWeight: "900", letterSpacing: 2.0, marginBottom: 5 }}>
-              LUMEN OS
-            </Text>
-            <Text style={{ color: "#10b981", fontSize: 10, fontWeight: "700", letterSpacing: 1.8, marginBottom: 24, textTransform: "uppercase" }}>
-              Bio-Intelligence Platform
-            </Text>
-            <SplashPulsingDots />
-          </Animated.View>
-        </Animated.View>
+      {IS_WEB ? (
+        <SplashOverlayWeb showSplash={showSplash} />
+      ) : (
+        <SplashOverlayNative showSplash={showSplash} />
       )}
     </View>
   );

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import { Tabs, useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 import {
   Animated,
   Easing,
@@ -7,17 +8,16 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
   View,
 } from "react-native";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import { 
-  LayoutGrid, 
-  Sparkles, 
-  Activity, 
-  Utensils 
+import {
+  LayoutGrid,
+  Sparkles,
+  Activity,
+  Utensils,
 } from "lucide-react-native";
 import { SlideMenuProvider, useSlideMenu } from "@/context/SlideMenuContext";
 import { ControlCenterProvider, useControlCenter } from "@/context/ControlCenterContext";
@@ -27,6 +27,100 @@ import { GlobalStepTracker } from "@/components/GlobalStepTracker";
 import { recordTabVisit } from "@/services/backNavigation";
 import THEME from "@/constants/theme";
 
+const IS_WEB = Platform.OS === "web";
+
+// Inject GPU CSS for the sliding pill & active label fade on web
+let pillCssInjected = false;
+function injectPillCSS() {
+  if (pillCssInjected || !IS_WEB || typeof document === "undefined") return;
+  pillCssInjected = true;
+  const style = document.createElement("style");
+  style.id = "lumen-pill-transitions";
+  style.textContent = `
+    .lumen-sliding-pill-pos {
+      position: absolute;
+      left: 0;
+      height: 48px;
+      opacity: 0;
+      transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1),
+                  width 230ms cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, opacity;
+      pointer-events: none;
+    }
+    .lumen-sliding-pill-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 24px;
+      background-color: #ffffff;
+      box-shadow: 0 2px 10px rgba(16, 185, 129, 0.25);
+      will-change: transform;
+    }
+    .lumen-tab-label-enter {
+      animation: lumenLabelFade 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes lumenLabelFade {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+/**
+ * GPU-composited scene entry transition on Web/Capacitor.
+ * Replaces JS-thread `@react-navigation/bottom-tabs` Animated scene interpolation
+ * so switching tabs animates on Chromium's compositor thread with zero JS jank.
+ */
+function TabSceneTransition({ children }: { children: React.ReactNode }) {
+  const isFocused = useIsFocused();
+  const sceneRef = useRef<View>(null);
+  const animRef = useRef<Animation | null>(null);
+  const wasFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!IS_WEB) return;
+
+    if (!isFocused) {
+      wasFocusedRef.current = false;
+      animRef.current?.cancel();
+      return;
+    }
+
+    if (!wasFocusedRef.current) {
+      wasFocusedRef.current = true;
+      const node = sceneRef.current as unknown as HTMLElement | null;
+      if (node && typeof node.animate === "function") {
+        animRef.current?.cancel();
+        animRef.current = node.animate(
+          [
+            { opacity: 0.01, transform: "translate3d(0, 6px, 0)" },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" },
+          ],
+          {
+            duration: 195,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          }
+        );
+      }
+    }
+
+    return () => {
+      animRef.current?.cancel();
+    };
+  }, [isFocused]);
+
+  if (!IS_WEB) {
+    return <View style={styles.sceneContainer}>{children}</View>;
+  }
+
+  return (
+    <View ref={sceneRef} style={styles.sceneContainer}>
+      {children}
+    </View>
+  );
+}
+
 /**
  * EXACT 4 PRIMARY TABS ONLY
  * ─────────────────────────────────────────────────────────────
@@ -35,10 +129,6 @@ import THEME from "@/constants/theme";
  *  2. Coach (Sparkles)
  *  3. Nutrition (Utensils)
  *  4. Activity (Activity Pulse)
- *
- * All other auxiliary screens (reminders, profile, analytics,
- * safety, achievements) are accessed exclusively via the slide
- * drawer and in-app triggers, never appearing in the bottom bar.
  */
 const PRIMARY_TABS: Record<
   string,
@@ -70,43 +160,87 @@ const PRIMARY_TABS: Record<
   },
 };
 
-/**
- * Luxury 4-Button Floating Capsule Navigation Bar
- * ─────────────────────────────────────────────────────────────
- * Matches the reference design aesthetic (Image 1):
- *  - Exactly 4 balanced buttons (Home, Coach, Nutrition, Activity)
- *  - Active tab: Smooth rounded white capsule pill with dark icon & bold label
- *  - Inactive tabs: Clean circular touch targets with subtle glass rings & bright crisp icons
- *  - Elevated dark capsule bar with smooth rounded ends (radius 36)
- *  - Zero sharp squares, zero clipped labels, zero leaked auxiliary tabs
- */
 const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
   state,
-  descriptors,
   navigation,
 }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  // STRICT FILTER: Only include the 4 allowed primary tabs
   const validRoutes = state.routes.filter((route) => route.name in PRIMARY_TABS);
-  const bottomInset = Platform.OS === "ios"
-    ? Math.max(insets.bottom, 20)
-    : Math.max(insets.bottom + 12, 18);
+  const bottomInset =
+    Platform.OS === "ios"
+      ? Math.max(insets.bottom, 20)
+      : Math.max(insets.bottom + 12, 18);
 
   const activeRouteName = state.routes[state.index]?.name;
   const isPrimaryActive = Boolean(activeRouteName && activeRouteName in PRIMARY_TABS);
 
   const layoutsRef = useRef<Record<string, { x: number; width: number }>>({});
+  const prevActiveRouteRef = useRef<string | undefined>(undefined);
+
+  // Web CSS-driven pill refs
+  const pillPosRef = useRef<HTMLDivElement | null>(null);
+  const pillInnerRef = useRef<HTMLDivElement | null>(null);
+  const pillPopWebAnimRef = useRef<Animation | null>(null);
+  const pillInitializedWebRef = useRef(false);
+
+  // Native Animated-driven pill values
   const pillX = useRef(new Animated.Value(0)).current;
   const pillW = useRef(new Animated.Value(0)).current;
   const pillOpacity = useRef(new Animated.Value(0)).current;
   const pillScale = useRef(new Animated.Value(1)).current;
   const labelOpacity = useRef(new Animated.Value(1)).current;
   const pillInitializedRef = useRef(false);
-  const prevActiveRouteRef = useRef<string | undefined>(undefined);
   const pillMoveAnimRef = useRef<Animated.CompositeAnimation | null>(null);
   const pillPopAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
-  const triggerPillPop = useCallback(() => {
+  if (IS_WEB) {
+    injectPillCSS();
+  }
+
+  const triggerPillPopWeb = useCallback(() => {
+    const innerEl = pillInnerRef.current;
+    if (!innerEl || typeof innerEl.animate !== "function") return;
+    pillPopWebAnimRef.current?.cancel();
+    pillPopWebAnimRef.current = innerEl.animate(
+      [
+        { transform: "scale3d(1, 1, 1)" },
+        { transform: "scale3d(1.06, 1.06, 1)", offset: 0.45 },
+        { transform: "scale3d(1, 1, 1)" },
+      ],
+      {
+        delay: 90,
+        duration: 200,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      }
+    );
+  }, []);
+
+  const updatePillWeb = useCallback((routeName: string, animate: boolean) => {
+    const rect = layoutsRef.current[routeName];
+    const el = pillPosRef.current;
+    if (!rect || !el) return;
+
+    if (!animate) {
+      el.style.transition = "none";
+      el.style.width = `${rect.width}px`;
+      el.style.transform = `translate3d(${rect.x}px, 0, 0)`;
+      el.style.opacity = "1";
+      pillInitializedWebRef.current = true;
+      requestAnimationFrame(() => {
+        if (pillPosRef.current) {
+          pillPosRef.current.style.transition = "";
+        }
+      });
+      return;
+    }
+
+    el.style.width = `${rect.width}px`;
+    el.style.transform = `translate3d(${rect.x}px, 0, 0)`;
+    el.style.opacity = "1";
+  }, []);
+
+  const triggerPillPopNative = useCallback(() => {
+    if (IS_WEB) return;
     pillPopAnimRef.current?.stop();
     pillScale.setValue(1);
     const popAnim = Animated.sequence([
@@ -128,8 +262,9 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
     popAnim.start();
   }, [pillScale]);
 
-  const animatePillTo = useCallback(
+  const animatePillToNative = useCallback(
     (routeName: string) => {
+      if (IS_WEB) return;
       const rect = layoutsRef.current[routeName];
       if (!rect) return;
 
@@ -171,51 +306,97 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
   useEffect(() => {
     if (!isPrimaryActive || !activeRouteName) {
       prevActiveRouteRef.current = undefined;
-      pillPopAnimRef.current?.stop();
-      pillScale.setValue(1);
-      Animated.timing(pillOpacity, {
-        toValue: 0,
-        duration: 150,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }).start();
+
+      if (IS_WEB) {
+        pillPopWebAnimRef.current?.cancel();
+        if (pillPosRef.current) pillPosRef.current.style.opacity = "0";
+      } else {
+        pillPopAnimRef.current?.stop();
+        pillScale.setValue(1);
+        Animated.timing(pillOpacity, {
+          toValue: 0,
+          duration: 150,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }).start();
+      }
       return;
     }
 
-    const didSwitchTab =
-      pillInitializedRef.current &&
-      prevActiveRouteRef.current !== activeRouteName;
+    const isInitialized = IS_WEB ? pillInitializedWebRef.current : pillInitializedRef.current;
+    const didSwitchTab = isInitialized && prevActiveRouteRef.current !== activeRouteName;
     prevActiveRouteRef.current = activeRouteName;
 
-    labelOpacity.setValue(0);
-    Animated.timing(labelOpacity, {
-      toValue: 1,
-      duration: 180,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: Platform.OS !== "web",
-    }).start();
-
-    animatePillTo(activeRouteName);
-    if (didSwitchTab) {
-      triggerPillPop();
+    if (IS_WEB) {
+      updatePillWeb(activeRouteName, isInitialized);
+      if (didSwitchTab) {
+        triggerPillPopWeb();
+      }
+    } else {
+      labelOpacity.setValue(0);
+      Animated.timing(labelOpacity, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+      animatePillToNative(activeRouteName);
+      if (didSwitchTab) {
+        triggerPillPopNative();
+      }
     }
-  }, [activeRouteName, isPrimaryActive, animatePillTo, triggerPillPop, pillOpacity, pillScale, labelOpacity]);
+  }, [
+    activeRouteName,
+    isPrimaryActive,
+    animatePillToNative,
+    triggerPillPopNative,
+    updatePillWeb,
+    triggerPillPopWeb,
+    pillOpacity,
+    pillScale,
+    labelOpacity,
+  ]);
+
+  const renderPill = () => {
+    if (IS_WEB) {
+      return (
+        <View style={styles.slidingPillTrack} pointerEvents="none">
+          <div
+            ref={(el) => {
+              pillPosRef.current = el;
+            }}
+            className="lumen-sliding-pill-pos"
+          >
+            <div
+              ref={(el) => {
+                pillInnerRef.current = el;
+              }}
+              className="lumen-sliding-pill-inner"
+            />
+          </div>
+        </View>
+      );
+    }
+    return (
+      <View style={styles.slidingPillTrack} pointerEvents="none">
+        <Animated.View
+          style={[
+            styles.slidingPill,
+            {
+              width: pillW,
+              opacity: pillOpacity,
+              transform: [{ translateX: pillX }, { scale: pillScale }],
+            },
+          ]}
+        />
+      </View>
+    );
+  };
 
   return (
     <View style={[styles.floatingBarWrapper, { bottom: bottomInset }]} pointerEvents="box-none">
       <View style={styles.floatingBar} renderToHardwareTextureAndroid={true}>
-        <View style={styles.slidingPillTrack} pointerEvents="none">
-          <Animated.View
-            style={[
-              styles.slidingPill,
-              {
-                width: pillW,
-                opacity: pillOpacity,
-                transform: [{ translateX: pillX }, { scale: pillScale }],
-              },
-            ]}
-          />
-        </View>
+        {renderPill()}
 
         {validRoutes.map((route) => {
           const tabConfig = PRIMARY_TABS[route.name];
@@ -229,7 +410,7 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
             });
 
             if (!isFocused && !event.defaultPrevented) {
-              if (Platform.OS !== "web") {
+              if (!IS_WEB) {
                 try {
                   Haptics.selectionAsync();
                 } catch {}
@@ -250,8 +431,36 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
                 Math.abs(prev.x - x) > 0.5 ||
                 Math.abs(prev.width - width) > 0.5)
             ) {
-              animatePillTo(route.name);
+              if (IS_WEB) {
+                updatePillWeb(route.name, pillInitializedWebRef.current);
+              } else {
+                animatePillToNative(route.name);
+              }
             }
+          };
+
+          const renderLabel = () => {
+            if (IS_WEB) {
+              return (
+                <span
+                  key={activeRouteName}
+                  className="lumen-tab-label-enter"
+                  style={{
+                    color: "#0b1612",
+                    fontSize: 13,
+                    fontWeight: 800,
+                    letterSpacing: -0.2,
+                  }}
+                >
+                  {tabConfig.label}
+                </span>
+              );
+            }
+            return (
+              <Animated.Text style={[styles.activeCapsuleText, { opacity: labelOpacity }]}>
+                {tabConfig.label}
+              </Animated.Text>
+            );
           };
 
           return (
@@ -267,15 +476,11 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
               ]}
             >
               {isFocused ? (
-                /* Active: Icon & label sit cleanly over the sliding white capsule pill */
                 <View style={styles.activeCapsuleSlot}>
                   {tabConfig.icon("#0b1612", true)}
-                  <Animated.Text style={[styles.activeCapsuleText, { opacity: labelOpacity }]}>
-                    {tabConfig.label}
-                  </Animated.Text>
+                  {renderLabel()}
                 </View>
               ) : (
-                /* Inactive: Clean round touch target with glass ring & bright crisp icon */
                 <View style={styles.inactiveIconCircle}>
                   {tabConfig.icon("#e2ece7", false)}
                 </View>
@@ -314,89 +519,55 @@ function TabsContent() {
       <Tabs
         backBehavior="history"
         tabBar={(props) => <FloatingCapsuleTabBar {...props} />}
-        screenOptions={{
-          headerShown: false,
-          animation: "fade",
-          sceneStyle: { backgroundColor: THEME.colors.bgSolid },
-          transitionSpec: {
-            animation: "timing",
-            config: {
-              duration: 210,
-              easing: Easing.out(Easing.cubic),
-            },
-          },
-          sceneStyleInterpolator: ({ current }) => ({
-            sceneStyle: {
-              opacity: current.progress.interpolate({
-                inputRange: [-1, 0, 1],
-                outputRange: [0, 1, 0],
-              }),
-              transform: [
-                {
-                  translateY: current.progress.interpolate({
-                    inputRange: [-1, 0, 1],
-                    outputRange: [8, 0, 8],
-                  }),
+        screenLayout={({ children }) => (
+          <TabSceneTransition>{children}</TabSceneTransition>
+        )}
+        screenOptions={
+          IS_WEB
+            ? {
+                headerShown: false,
+                animation: "none",
+                sceneStyle: { backgroundColor: THEME.colors.bgSolid },
+              }
+            : {
+                headerShown: false,
+                animation: "fade",
+                sceneStyle: { backgroundColor: THEME.colors.bgSolid },
+                transitionSpec: {
+                  animation: "timing",
+                  config: {
+                    duration: 210,
+                    easing: Easing.out(Easing.cubic),
+                  },
                 },
-              ],
-            },
-          }),
-        }}
+                sceneStyleInterpolator: ({ current }) => ({
+                  sceneStyle: {
+                    opacity: current.progress.interpolate({
+                      inputRange: [-1, 0, 1],
+                      outputRange: [0, 1, 0],
+                    }),
+                    transform: [
+                      {
+                        translateY: current.progress.interpolate({
+                          inputRange: [-1, 0, 1],
+                          outputRange: [8, 0, 8],
+                        }),
+                      },
+                    ],
+                  },
+                }),
+              }
+        }
       >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: "Home",
-          }}
-        />
-        <Tabs.Screen
-          name="coach"
-          options={{
-            title: "Coach",
-          }}
-        />
-        <Tabs.Screen
-          name="nutrition"
-          options={{
-            title: "Nutrition",
-          }}
-        />
-        <Tabs.Screen
-          name="activity"
-          options={{
-            title: "Activity",
-          }}
-        />
-        <Tabs.Screen
-          name="reminders"
-          options={{
-            href: null,
-          }}
-        />
-        <Tabs.Screen
-          name="profile"
-          options={{
-            href: null,
-          }}
-        />
-        <Tabs.Screen
-          name="analytics"
-          options={{
-            href: null,
-          }}
-        />
-        <Tabs.Screen
-          name="safety"
-          options={{
-            href: null,
-          }}
-        />
-        <Tabs.Screen
-          name="achievements"
-          options={{
-            href: null,
-          }}
-        />
+        <Tabs.Screen name="index" options={{ title: "Home" }} />
+        <Tabs.Screen name="coach" options={{ title: "Coach" }} />
+        <Tabs.Screen name="nutrition" options={{ title: "Nutrition" }} />
+        <Tabs.Screen name="activity" options={{ title: "Activity" }} />
+        <Tabs.Screen name="reminders" options={{ href: null }} />
+        <Tabs.Screen name="profile" options={{ href: null }} />
+        <Tabs.Screen name="analytics" options={{ href: null }} />
+        <Tabs.Screen name="safety" options={{ href: null }} />
+        <Tabs.Screen name="achievements" options={{ href: null }} />
       </Tabs>
 
       {/* Primary Left Slide Drawer */}
@@ -419,6 +590,9 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  sceneContainer: {
+    flex: 1,
+  },
   floatingBarWrapper: {
     position: "absolute",
     left: 16,
