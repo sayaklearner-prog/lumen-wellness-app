@@ -12,17 +12,26 @@ import {
 } from "@/services/fitnessWatchSensor";
 import { nativeStepCounter } from "@/services/nativeStepCounter";
 
+const IS_WEB = Platform.OS === "web";
+
 /**
- * GLOBAL CONTINUOUS STEP TRACKER
- * 
- * 1. Launches 24/7 Native Background Step Counter Foreground Service (Android hardware pedometer)
- *    so steps continue counting without stopping when the app is closed, minimized, or screen locked.
- * 2. Runs internal device accelerometer & gyroscope worklet at 50ms interval (~20Hz)
- *    for live interactive UI animations while app is open.
- * 3. Automatically suspends phone sensors if user chooses to extract steps from smart wearables.
+ * Web/Capacitor step tracker: connects the native Android 24/7 StepCounter
+ * foreground service without spinning a 60fps Reanimated requestAnimationFrame
+ * loop on the JS thread (DeviceMotion fallback is already handled by
+ * fitnessWatchSensor).
  */
-export function GlobalStepTracker() {
-  // Initialize 24/7 background native pedometer service
+function GlobalStepTrackerWeb() {
+  useEffect(() => {
+    nativeStepCounter.init();
+  }, []);
+
+  return null;
+}
+
+/**
+ * Native Reanimated hardware sensor tracker (iOS / Android RN builds).
+ */
+function GlobalStepTrackerNative() {
   useEffect(() => {
     nativeStepCounter.init();
   }, []);
@@ -31,7 +40,6 @@ export function GlobalStepTracker() {
     fitnessWatchSensor.handleSensorData(accel, gyro);
   }, []);
 
-  // Native Reanimated hardware sensor hooks
   const accelSensor = useAnimatedSensor(SensorType.ACCELEROMETER, {
     interval: 50,
   });
@@ -39,7 +47,6 @@ export function GlobalStepTracker() {
     interval: 50,
   });
 
-  // UI-thread worklet callback feeding real accelerometer readings
   useFrameCallback(() => {
     "worklet";
     if (accelSensor.isAvailable) {
@@ -53,4 +60,11 @@ export function GlobalStepTracker() {
   });
 
   return null;
+}
+
+/**
+ * GLOBAL CONTINUOUS STEP TRACKER
+ */
+export function GlobalStepTracker() {
+  return IS_WEB ? <GlobalStepTrackerWeb /> : <GlobalStepTrackerNative />;
 }

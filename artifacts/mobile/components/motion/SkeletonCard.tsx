@@ -19,12 +19,72 @@ interface SkeletonCardProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const USE_NATIVE_DRIVER = Platform.OS !== "web";
+const IS_WEB = Platform.OS === "web";
+const USE_NATIVE_DRIVER = !IS_WEB;
 
-/**
- * Pulsing glass/shimmer placeholder matching Lumen's frosted-card radii.
- */
-export function SkeletonCard({
+function SkeletonLines({ lines }: { lines: number }) {
+  if (lines <= 0) return null;
+  return (
+    <View style={styles.linesWrap}>
+      {Array.from({ length: lines }).map((_, idx) => (
+        <View
+          key={idx}
+          style={[
+            styles.line,
+            idx === 0
+              ? { width: "48%", height: 12 }
+              : idx === lines - 1
+              ? { width: "72%", height: 10 }
+              : { width: "88%", height: 10 },
+          ]}
+        />
+      ))}
+    </View>
+  );
+}
+
+function SkeletonCardWeb({
+  width = "100%",
+  height = 84,
+  borderRadius = THEME.radii.xl,
+  lines = 2,
+  style,
+}: SkeletonCardProps) {
+  const cardRef = useRef<View>(null);
+
+  useEffect(() => {
+    const node = cardRef.current as unknown as HTMLElement | null;
+    if (!node || typeof node.animate !== "function") return;
+
+    const anim = node.animate(
+      [
+        { opacity: 0.38, transform: "scale3d(0.988, 0.988, 1)" },
+        { opacity: 0.88, transform: "scale3d(1, 1, 1)" },
+        { opacity: 0.38, transform: "scale3d(0.988, 0.988, 1)" },
+      ],
+      {
+        duration: 1450,
+        iterations: Infinity,
+        easing: "ease-in-out",
+      }
+    );
+
+    return () => {
+      anim.cancel();
+    };
+  }, []);
+
+  return (
+    <View
+      ref={cardRef}
+      style={[styles.card, { width, minHeight: height, borderRadius }, style]}
+    >
+      <SkeletonLines lines={lines} />
+    </View>
+  );
+}
+
+function SkeletonCardNative({
   width = "100%",
   height = 84,
   borderRadius = THEME.radii.xl,
@@ -76,25 +136,19 @@ export function SkeletonCard({
         style,
       ]}
     >
-      {lines > 0 && (
-        <View style={styles.linesWrap}>
-          {Array.from({ length: lines }).map((_, idx) => (
-            <View
-              key={idx}
-              style={[
-                styles.line,
-                idx === 0
-                  ? { width: "48%", height: 12 }
-                  : idx === lines - 1
-                  ? { width: "72%", height: 10 }
-                  : { width: "88%", height: 10 },
-              ]}
-            />
-          ))}
-        </View>
-      )}
+      <SkeletonLines lines={lines} />
     </Animated.View>
   );
+}
+
+/**
+ * Pulsing glass/shimmer placeholder matching Lumen's frosted-card radii.
+ *
+ * On web/Capacitor: uses GPU-composited Web Animations API (zero JS per frame).
+ * On native: uses React Native Animated API.
+ */
+export function SkeletonCard(props: SkeletonCardProps) {
+  return IS_WEB ? <SkeletonCardWeb {...props} /> : <SkeletonCardNative {...props} />;
 }
 
 const styles = StyleSheet.create({

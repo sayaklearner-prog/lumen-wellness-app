@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Platform, StyleProp, ViewStyle } from "react-native";
+import { Animated, Easing, Platform, StyleProp, View, ViewStyle } from "react-native";
 
 interface FadeGlideViewProps {
   /** Changing this key triggers a soft fade + upward micro-glide settle. */
@@ -12,13 +12,53 @@ interface FadeGlideViewProps {
   distance?: number;
 }
 
-const USE_NATIVE_DRIVER = Platform.OS !== "web";
+const IS_WEB = Platform.OS === "web";
+const USE_NATIVE_DRIVER = !IS_WEB;
 
-/**
- * Reusable motion container that transitions its content with a soft fade
- * and subtle upward micro-glide whenever `triggerKey` changes.
- */
-export function FadeGlideView({
+function FadeGlideViewWeb({
+  triggerKey,
+  children,
+  style,
+  duration = 200,
+  distance = 8,
+}: FadeGlideViewProps) {
+  const viewRef = useRef<View>(null);
+  const animRef = useRef<Animation | null>(null);
+  const prevKeyRef = useRef<string | number>(triggerKey);
+
+  useEffect(() => {
+    // Skip duplicate fade on initial mount (TabSceneTransition already animates tab entry)
+    if (prevKeyRef.current === triggerKey) return;
+    prevKeyRef.current = triggerKey;
+
+    const node = viewRef.current as unknown as HTMLElement | null;
+    if (!node || typeof node.animate !== "function") return;
+
+    animRef.current?.cancel();
+    animRef.current = node.animate(
+      [
+        { opacity: 0.01, transform: `translate3d(0, ${distance}px, 0)` },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      {
+        duration: duration + 20,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      }
+    );
+
+    return () => {
+      animRef.current?.cancel();
+    };
+  }, [triggerKey, duration, distance]);
+
+  return (
+    <View ref={viewRef} style={style}>
+      {children}
+    </View>
+  );
+}
+
+function FadeGlideViewNative({
   triggerKey,
   children,
   style,
@@ -71,4 +111,16 @@ export function FadeGlideView({
       {children}
     </Animated.View>
   );
+}
+
+/**
+ * Reusable motion container that transitions its content with a soft fade
+ * and subtle upward micro-glide whenever `triggerKey` changes.
+ *
+ * On web/Capacitor: uses GPU-composited Web Animations API directly on View
+ * (zero React re-renders, preserves flex layout).
+ * On native: uses React Native Animated API with native driver.
+ */
+export function FadeGlideView(props: FadeGlideViewProps) {
+  return IS_WEB ? <FadeGlideViewWeb {...props} /> : <FadeGlideViewNative {...props} />;
 }

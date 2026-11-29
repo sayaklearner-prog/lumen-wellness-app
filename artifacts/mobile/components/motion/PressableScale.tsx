@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useCallback, useRef } from "react";
 import {
   Animated,
   Easing,
@@ -7,6 +7,7 @@ import {
   Pressable,
   PressableProps,
   StyleProp,
+  View,
   ViewStyle,
 } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -24,11 +25,12 @@ interface PressableScaleProps extends Omit<PressableProps, "style"> {
   haptic?: TactileHaptic;
 }
 
-const USE_NATIVE_DRIVER = Platform.OS !== "web";
+const IS_WEB = Platform.OS === "web";
+const USE_NATIVE_DRIVER = !IS_WEB;
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 function fireHaptic(haptic: TactileHaptic) {
-  if (haptic === "none" || Platform.OS === "web") return;
+  if (haptic === "none" || IS_WEB) return;
   try {
     if (haptic === "selection") {
       Haptics.selectionAsync();
@@ -42,11 +44,74 @@ function fireHaptic(haptic: TactileHaptic) {
   }
 }
 
-/**
- * Tactile Pressable wrapper that compresses subtly on press-in and springs back
- * on release, with optional cross-platform-safe Expo Haptics feedback.
- */
-export function PressableScale({
+function PressableScaleWeb({
+  children,
+  style,
+  scaleTo = 0.965,
+  opacityTo = 0.88,
+  haptic = "none",
+  onPressIn,
+  onPressOut,
+  onPress,
+  disabled,
+  ...rest
+}: PressableScaleProps) {
+  const pressableRef = useRef<View>(null);
+
+  const handlePressIn = useCallback(
+    (e: GestureResponderEvent) => {
+      if (!disabled) {
+        const node = pressableRef.current as unknown as HTMLElement | null;
+        if (node?.style) {
+          node.style.transition =
+            "transform 85ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 85ms cubic-bezier(0.25, 0.1, 0.25, 1)";
+          node.style.transform = `scale3d(${scaleTo}, ${scaleTo}, 1)`;
+          node.style.opacity = String(opacityTo);
+        }
+      }
+      onPressIn?.(e);
+    },
+    [disabled, scaleTo, opacityTo, onPressIn]
+  );
+
+  const handlePressOut = useCallback(
+    (e: GestureResponderEvent) => {
+      const node = pressableRef.current as unknown as HTMLElement | null;
+      if (node?.style) {
+        node.style.transition =
+          "transform 190ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 120ms ease-out";
+        node.style.transform = "scale3d(1, 1, 1)";
+        node.style.opacity = "1";
+      }
+      onPressOut?.(e);
+    },
+    [onPressOut]
+  );
+
+  const handlePress = useCallback(
+    (e: GestureResponderEvent) => {
+      if (!disabled) fireHaptic(haptic);
+      onPress?.(e);
+    },
+    [disabled, haptic, onPress]
+  );
+
+  return (
+    <Pressable
+      {...rest}
+      ref={pressableRef}
+      disabled={disabled}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      onPress={handlePress}
+      style={style}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function PressableScaleNative({
   children,
   style,
   scaleTo = 0.965,
@@ -124,4 +189,16 @@ export function PressableScale({
       {children}
     </AnimatedPressable>
   );
+}
+
+/**
+ * Tactile Pressable wrapper that compresses subtly on press-in and springs back
+ * on release, with optional cross-platform-safe Expo Haptics feedback.
+ *
+ * On web/Capacitor: uses direct GPU CSS transitions on Pressable host element
+ * (zero React re-renders, 100% preserves flex layout).
+ * On native: uses React Native Animated API with native driver.
+ */
+export function PressableScale(props: PressableScaleProps) {
+  return IS_WEB ? <PressableScaleWeb {...props} /> : <PressableScaleNative {...props} />;
 }

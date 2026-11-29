@@ -51,6 +51,8 @@ interface SlideMenuDrawerProps {
   side?: "left" | "right";
 }
 
+const IS_WEB = Platform.OS === "web";
+
 export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDrawerProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -58,11 +60,36 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
   const { data: profile } = useGetProfile();
 
   const hiddenOffset = side === "left" ? -DRAWER_WIDTH : DRAWER_WIDTH;
+  const [shouldRender, setShouldRender] = useState(isOpen);
+  const [webVisible, setWebVisible] = useState(false);
+
   const translateX = useRef(new Animated.Value(hiddenOffset)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (IS_WEB) {
+      if (isOpen) {
+        setShouldRender(true);
+        let raf1 = 0;
+        let raf2 = 0;
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(() => {
+            setWebVisible(true);
+          });
+        });
+        return () => {
+          cancelAnimationFrame(raf1);
+          cancelAnimationFrame(raf2);
+        };
+      } else {
+        setWebVisible(false);
+        const timer = setTimeout(() => setShouldRender(false), 250);
+        return () => clearTimeout(timer);
+      }
+    }
+
     if (isOpen) {
+      setShouldRender(true);
       Animated.parallel([
         Animated.spring(translateX, {
           toValue: 0,
@@ -76,7 +103,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
           useNativeDriver: true,
         }),
       ]).start();
-    } else {
+    } else if (shouldRender) {
       Animated.parallel([
         Animated.timing(translateX, {
           toValue: hiddenOffset,
@@ -88,9 +115,13 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
           duration: 180,
           useNativeDriver: true,
         }),
-      ]).start();
+      ]).start(({ finished }) => {
+        if (finished) {
+          setShouldRender(false);
+        }
+      });
     }
-  }, [isOpen, hiddenOffset]);
+  }, [isOpen, hiddenOffset, shouldRender, translateX, backdropOpacity]);
 
   // Intercept back press (both Android native & Capacitor WebView) to close drawer
   useEffect(() => {
@@ -161,36 +192,48 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
   const userName = profile?.name || googleUser?.name || "User";
   const userInitial = userName ? userName[0].toUpperCase() : "U";
 
-  if (!isOpen) {
+  if (!shouldRender) {
     return null;
   }
 
   const isLeft = side === "left";
 
+  const backdropStyle = IS_WEB
+    ? [
+        styles.backdrop,
+        {
+          opacity: webVisible ? 1 : 0,
+          transition: "opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)",
+          willChange: "opacity",
+        } as any,
+      ]
+    : [styles.backdrop, { opacity: backdropOpacity }];
+
+  const drawerStyle = IS_WEB
+    ? [
+        styles.drawer,
+        isLeft ? styles.drawerLeft : styles.drawerRight,
+        {
+          transform: `translate3d(${webVisible ? 0 : hiddenOffset}px, 0, 0)`,
+          transition: "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+          willChange: "transform",
+        } as any,
+      ]
+    : [
+        styles.drawer,
+        isLeft ? styles.drawerLeft : styles.drawerRight,
+        { transform: [{ translateX }] },
+      ];
+
   return (
     <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
       {/* Backdrop */}
-      <Animated.View
-        style={[
-          styles.backdrop,
-          {
-            opacity: backdropOpacity,
-          },
-        ]}
-      >
+      <Animated.View style={backdropStyle}>
         <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
       </Animated.View>
 
       {/* Slide Drawer Panel */}
-      <Animated.View
-        style={[
-          styles.drawer,
-          isLeft ? styles.drawerLeft : styles.drawerRight,
-          {
-            transform: [{ translateX }],
-          },
-        ]}
-      >
+      <Animated.View style={drawerStyle}>
         {/* Top Header of Drawer */}
         <View style={styles.drawerHeader}>
           <View style={styles.userProfileRow}>

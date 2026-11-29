@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from "react";
-import { Animated, Easing, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
+const IS_WEB = Platform.OS === "web";
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 interface HealthRingProps {
@@ -14,7 +15,65 @@ interface HealthRingProps {
   delay?: number;
 }
 
-export function HealthRing({
+function HealthRingWeb({
+  size,
+  strokeWidth,
+  percentage,
+  color,
+  backgroundColor,
+  icon,
+  delay = 0,
+}: HealthRingProps) {
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const clampedPercentage = Math.min(100, Math.max(0, percentage));
+  const targetOffset = circumference - (clampedPercentage / 100) * circumference;
+
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setMounted(true), delay + 40);
+    return () => clearTimeout(timer);
+  }, [delay]);
+
+  return (
+    <View style={[styles.container, { width: size, height: size }]}>
+      <svg width={size} height={size} style={{ position: "absolute" }}>
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          stroke={backgroundColor}
+          strokeWidth={strokeWidth}
+          fill="transparent"
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          stroke={color}
+          strokeWidth={strokeWidth}
+          strokeDasharray={circumference}
+          strokeDashoffset={mounted ? targetOffset : circumference}
+          strokeLinecap="round"
+          fill="transparent"
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          style={{
+            transition: "stroke-dashoffset 700ms cubic-bezier(0.16, 1, 0.3, 1)",
+            willChange: "stroke-dashoffset",
+          }}
+        />
+      </svg>
+      {icon && (
+        <View style={styles.iconContainer}>
+          <Text style={styles.iconText}>{icon}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function HealthRingNative({
   size,
   strokeWidth,
   percentage,
@@ -47,7 +106,6 @@ export function HealthRing({
   return (
     <View style={[styles.container, { width: size, height: size }]}>
       <Svg width={size} height={size} style={styles.svg}>
-        {/* Background track circle */}
         <Circle
           cx={size / 2}
           cy={size / 2}
@@ -56,7 +114,6 @@ export function HealthRing({
           strokeWidth={strokeWidth}
           fill="transparent"
         />
-        {/* Foreground progress circle */}
         <AnimatedCircle
           cx={size / 2}
           cy={size / 2}
@@ -77,6 +134,10 @@ export function HealthRing({
       )}
     </View>
   );
+}
+
+export function HealthRing(props: HealthRingProps) {
+  return IS_WEB ? <HealthRingWeb {...props} /> : <HealthRingNative {...props} />;
 }
 
 interface MultiRingsProps {
@@ -102,7 +163,7 @@ export function MultiHealthRings({
         icon="👟"
         delay={0}
       />
-      
+
       {/* Sleep Ring */}
       <View style={[styles.absoluteRing, { left: 15, top: 15 }]}>
         <HealthRing
@@ -115,7 +176,7 @@ export function MultiHealthRings({
           delay={150}
         />
       </View>
-      
+
       {/* Active Ring */}
       <View style={[styles.absoluteRing, { left: 30, top: 30 }]}>
         <HealthRing
