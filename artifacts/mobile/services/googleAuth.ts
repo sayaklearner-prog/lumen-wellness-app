@@ -111,6 +111,42 @@ export function buildGoogleCalendarOAuthUrl(
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }
 
+export async function isEligibleForGoogleCalendar(): Promise<{
+  eligible: boolean;
+  provider: "google" | "email_otp" | "guest";
+}> {
+  try {
+    let provider = await storage.getItem("lumen_auth_provider");
+    if (!provider && Platform.OS === "web" && typeof localStorage !== "undefined") {
+      provider = localStorage.getItem("lumen_auth_provider");
+    }
+
+    if (provider === "google") {
+      return { eligible: true, provider: "google" };
+    }
+    if (provider === "email_otp") {
+      return { eligible: true, provider: "email_otp" };
+    }
+    if (provider === "guest") {
+      return { eligible: false, provider: "guest" };
+    }
+
+    // Legacy fallback for previously authenticated Email OTP / Google users
+    const googleUser = await getStoredGoogleUser();
+    if (googleUser?.email) {
+      return { eligible: true, provider: "google" };
+    }
+    let verifiedEmail = await storage.getItem("lumen_verified_email");
+    if (!verifiedEmail && Platform.OS === "web" && typeof localStorage !== "undefined") {
+      verifiedEmail = localStorage.getItem("lumen_verified_email");
+    }
+    if (verifiedEmail && verifiedEmail.includes("@")) {
+      return { eligible: true, provider: "email_otp" };
+    }
+  } catch {}
+  return { eligible: false, provider: "guest" };
+}
+
 /**
  * Parses a Calendar OAuth callback (#access_token=...&state=calendar_connect&expires_in=3600)
  * and builds a persisted GoogleCalendarConnection without touching auth login state.
@@ -120,6 +156,9 @@ export async function parseGoogleCalendarRedirect(
 ): Promise<GoogleCalendarConnection | null> {
   try {
     if (!isCalendarOAuthUrl(urlOrHash)) return null;
+
+    const eligibility = await isEligibleForGoogleCalendar();
+    if (!eligibility.eligible) return null;
 
     let hashOrQuery = urlOrHash;
     if (urlOrHash.includes("#")) {

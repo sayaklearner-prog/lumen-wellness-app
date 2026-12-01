@@ -17,7 +17,11 @@ import { useGetProfile } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { storage } from "@/services/storage";
 import { syncHealthData } from "@/services/health";
-import { getStoredGoogleUser, GoogleUser } from "@/services/googleAuth";
+import {
+  disconnectGoogleCalendar,
+  getStoredGoogleUser,
+  GoogleUser,
+} from "@/services/googleAuth";
 import { GoogleIcon } from "@/components/GoogleIcon";
 import THEME from "@/constants/theme";
 import { registerBackHandler } from "@/services/backNavigation";
@@ -177,12 +181,15 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
     await storage.removeItem("lumen_onboarding_completed");
     await storage.removeItem("lumen_google_user");
     await storage.removeItem("lumen_auth_provider");
+    await storage.removeItem("lumen_verified_email");
+    await disconnectGoogleCalendar();
     if (Platform.OS === "web" && typeof localStorage !== "undefined") {
       localStorage.removeItem("lumen_authenticated");
       localStorage.removeItem("lumen_in_onboarding");
       localStorage.removeItem("lumen_onboarding_completed");
       localStorage.removeItem("lumen_google_user");
       localStorage.removeItem("lumen_auth_provider");
+      localStorage.removeItem("lumen_verified_email");
     }
     qc.clear();
     setTimeout(() => {

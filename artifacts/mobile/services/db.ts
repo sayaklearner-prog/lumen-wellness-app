@@ -242,6 +242,8 @@ export interface CachedGcalEventRecord {
   calendarName: string;
   isLumenHealth: boolean;
   isLumenDigest: boolean;
+  isHoliday?: boolean;
+  calendarColor?: string;
   lumenTaskId?: string;
   summary: string;
   description?: string;
@@ -492,6 +494,8 @@ export async function getDb() {
         calendar_name TEXT,
         is_lumen_health INTEGER DEFAULT 0,
         is_lumen_digest INTEGER DEFAULT 0,
+        is_holiday INTEGER DEFAULT 0,
+        calendar_color TEXT,
         lumen_task_id TEXT,
         summary TEXT NOT NULL,
         description TEXT,
@@ -537,6 +541,12 @@ export async function getDb() {
     } catch {}
     try {
       await nativeDbInstance.execAsync(`ALTER TABLE profile_state ADD COLUMN hypertension_config TEXT;`);
+    } catch {}
+    try {
+      await nativeDbInstance.execAsync(`ALTER TABLE gcal_cached_events ADD COLUMN is_holiday INTEGER DEFAULT 0;`);
+    } catch {}
+    try {
+      await nativeDbInstance.execAsync(`ALTER TABLE gcal_cached_events ADD COLUMN calendar_color TEXT;`);
     } catch {}
 
     isDbInitialized = true;
@@ -2022,6 +2032,8 @@ function mapDbRowToCachedGcalEvent(r: any): CachedGcalEventRecord {
     calendarName: r.calendar_name || "Google Calendar",
     isLumenHealth: Boolean(r.is_lumen_health),
     isLumenDigest: Boolean(r.is_lumen_digest),
+    isHoliday: Boolean(r.is_holiday),
+    calendarColor: r.calendar_color || undefined,
     lumenTaskId: r.lumen_task_id || undefined,
     summary: r.summary,
     description: r.description || undefined,
@@ -2286,14 +2298,16 @@ export async function replaceCachedGcalEventsForRange(
       await db.runAsync(
         `INSERT INTO gcal_cached_events (
           id, calendar_id, calendar_name, is_lumen_health, is_lumen_digest,
-          lumen_task_id, summary, description, location, date_key,
-          start_iso, end_iso, is_all_day, html_link, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          is_holiday, calendar_color, lumen_task_id, summary, description, location,
+          date_key, start_iso, end_iso, is_all_day, html_link, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           calendar_id = excluded.calendar_id,
           calendar_name = excluded.calendar_name,
           is_lumen_health = excluded.is_lumen_health,
           is_lumen_digest = excluded.is_lumen_digest,
+          is_holiday = excluded.is_holiday,
+          calendar_color = excluded.calendar_color,
           lumen_task_id = excluded.lumen_task_id,
           summary = excluded.summary,
           description = excluded.description,
@@ -2309,6 +2323,8 @@ export async function replaceCachedGcalEventsForRange(
         ev.calendarName,
         ev.isLumenHealth ? 1 : 0,
         ev.isLumenDigest ? 1 : 0,
+        ev.isHoliday ? 1 : 0,
+        ev.calendarColor || null,
         ev.lumenTaskId || null,
         ev.summary,
         ev.description || null,

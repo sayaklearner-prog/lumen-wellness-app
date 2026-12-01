@@ -146,26 +146,32 @@ async function requireValidConnection(): Promise<GoogleCalendarConnection> {
  */
 export async function ensureLumenHealthCalendar(
   connInput?: GoogleCalendarConnection
-): Promise<{ calendarId: string; connection: GoogleCalendarConnection }> {
+): Promise<{ calendarId: string; connection: GoogleCalendarConnection; allCalendars: any[] }> {
   const conn = connInput || (await requireValidConnection());
 
+  // Fetch ALL calendars without minAccessRole filter so read-only Holiday & subscribed calendars appear too
   const listData = await gcalRequest<{ items?: any[] }>(
     conn.accessToken,
-    "/users/me/calendarList?minAccessRole=writer"
+    "/users/me/calendarList"
   );
   const items = Array.isArray(listData?.items) ? listData.items : [];
 
+  const isWritable = (c: any) => c.accessRole === "owner" || c.accessRole === "writer";
   const existing =
-    (conn.healthCalendarId && items.find((c) => c.id === conn.healthCalendarId)) ||
-    items.find((c) => (c.summary || "").trim().toLowerCase() === LUMEN_HEALTH_CALENDAR_NAME.toLowerCase());
+    (conn.healthCalendarId && items.find((c) => c.id === conn.healthCalendarId && isWritable(c))) ||
+    items.find(
+      (c) =>
+        isWritable(c) &&
+        (c.summary || "").trim().toLowerCase() === LUMEN_HEALTH_CALENDAR_NAME.toLowerCase()
+    );
 
   if (existing?.id) {
     if (conn.healthCalendarId !== existing.id) {
       const updated = { ...conn, healthCalendarId: existing.id };
       await saveCalendarConnection(updated);
-      return { calendarId: existing.id, connection: updated };
+      return { calendarId: existing.id, connection: updated, allCalendars: items };
     }
-    return { calendarId: existing.id, connection: conn };
+    return { calendarId: existing.id, connection: conn, allCalendars: items };
   }
 
   const created = await gcalRequest<{ id: string }>(conn.accessToken, "/calendars", {
@@ -198,7 +204,20 @@ export async function ensureLumenHealthCalendar(
 
   const updated = { ...conn, healthCalendarId: created.id };
   await saveCalendarConnection(updated);
-  return { calendarId: created.id, connection: updated };
+  return {
+    calendarId: created.id,
+    connection: updated,
+    allCalendars: [
+      ...items,
+      {
+        id: created.id,
+        summary: LUMEN_HEALTH_CALENDAR_NAME,
+        accessRole: "owner",
+        selected: true,
+        backgroundColor: "#10b981",
+      },
+    ],
+  };
 }
 
 function buildTaskEventBody(task: PlannerTaskRecord) {
@@ -427,7 +446,9 @@ function mapRawGcalEvent(
   ev: any,
   calendarId: string,
   calendarName: string,
-  isLumenHealth: boolean
+  isLumenHealth: boolean,
+  isHoliday: boolean = false,
+  calendarColor?: string
 ): CachedGcalEventRecord | null {
   if (!ev || !ev.id || ev.status === "cancelled") return null;
 
@@ -449,6 +470,8 @@ function mapRawGcalEvent(
     calendarName,
     isLumenHealth,
     isLumenDigest: Boolean(priv.lumenDigestDate),
+    isHoliday,
+    calendarColor,
     lumenTaskId: priv.lumenTaskId || undefined,
     summary: ev.summary || "(Untitled Event)",
     description: ev.description || undefined,
@@ -463,9 +486,9 @@ function mapRawGcalEvent(
 }
 
 /**
- * Pulls events for [startDateKey, endDateKey] from both Primary and Lumen Health
- * calendars, caches them offline, and performs two-way reconciliation with
- * local `planner_tasks`.
+ * Pulls events for [startDateKey, endDateKey] from Primary, Lumen Health,
+ * subscribed Regional Holidays, and selected calendars, caches them offline,
+ * and performs two-way reconciliation with local `planner_tasks`.
  */
 export async function pullAndReconcileGoogleCalendar(
   startDateKey: string,
@@ -473,40 +496,122 @@ export async function pullAndReconcileGoogleCalendar(
   connInput?: GoogleCalendarConnection
 ): Promise<{ pulledCount: number; reconciledCount: number; connection: GoogleCalendarConnection }> {
   const baseConn = connInput || (await requireValidConnection());
-  const { calendarId: healthCalId, connection } = await ensureLumenHealthCalendar(baseConn);
+  const { calendarId: healthCalId, connection, allCalendars } =
+    await ensureLumenHealthCalendar(baseConn);
 
   const [sy, sm, sd] = startDateKey.split("-").map(Number);
   const [ey, em, ed] = endDateKey.split("-").map(Number);
   const timeMin = encodeURIComponent(new Date(sy, (sm || 1) - 1, sd || 1, 0, 0, 0).toISOString());
   const timeMax = encodeURIComponent(new Date(ey, (em || 1) - 1, ed || 1, 23, 59, 59).toISOString());
 
-  const fetchCal = async (calId: string, calName: string, isHealth: boolean) => {
+  interface TargetCalendar {
+    id: string;
+    name: string;
+    isHealth: boolean;
+    isHoliday: boolean;
+    isWritable: boolean;
+    color?: string;
+  }
+
+  const targetsById = new Map<string, TargetCalendar>();
+  targetsById.set("primary", {
+    id: "primary",
+    name: "Primary Calendar",
+    isHealth: false,
+    isHoliday: false,
+    isWritable: true,
+    color: "#3b82f6",
+  });
+
+  if (healthCalId && healthCalId !== "primary") {
+    targetsById.set(healthCalId, {
+      id: healthCalId,
+      name: LUMEN_HEALTH_CALENDAR_NAME,
+      isHealth: true,
+      isHoliday: false,
+      isWritable: true,
+      color: "#10b981",
+    });
+  }
+
+  for (const cal of allCalendars) {
+    if (!cal?.id) continue;
+    const calIdLower = String(cal.id).toLowerCase();
+    const summary = String(cal.summary || "Calendar");
+    const isPrimary = Boolean(cal.primary);
+    const isHolidayCal =
+      calIdLower.includes("#holiday@group.v.calendar.google.com") ||
+      summary.toLowerCase().includes("holiday");
+    const isHealth = cal.id === healthCalId;
+
+    if (isPrimary) {
+      // Keep "primary" alias key, just enrich color if available
+      const existingPrimary = targetsById.get("primary");
+      if (existingPrimary && cal.backgroundColor) {
+        existingPrimary.color = cal.backgroundColor;
+      }
+      continue;
+    }
+
+    if (cal.selected !== false || isHolidayCal || isHealth) {
+      targetsById.set(cal.id, {
+        id: cal.id,
+        name: isHolidayCal ? summary : cal.summaryOverride || summary,
+        isHealth,
+        isHoliday: isHolidayCal,
+        isWritable: cal.accessRole === "owner" || cal.accessRole === "writer",
+        color: cal.backgroundColor || (isHolidayCal ? "#f59e0b" : undefined),
+      });
+    }
+  }
+
+  const fetchCal = async (target: TargetCalendar) => {
     const data = await gcalRequest<{ items?: any[] }>(
       connection.accessToken,
-      `/calendars/${encodeURIComponent(calId)}/events?timeMin=${timeMin}&timeMax=${timeMax}&singleEvents=true&orderBy=startTime&maxResults=250`
+      `/calendars/${encodeURIComponent(target.id)}/events?timeMin=${timeMin}&timeMax=${timeMax}&singleEvents=true&orderBy=startTime&maxResults=250`
     );
     const items = Array.isArray(data?.items) ? data.items : [];
     const mapped: CachedGcalEventRecord[] = [];
     for (const ev of items) {
-      const rec = mapRawGcalEvent(ev, calId, calName, isHealth);
+      const rec = mapRawGcalEvent(
+        ev,
+        target.id,
+        target.name,
+        target.isHealth,
+        target.isHoliday,
+        target.color
+      );
       if (rec) mapped.push(rec);
     }
-    return { mapped, rawItems: items };
+    return { mapped, rawItems: target.isWritable ? items : [] };
   };
 
-  const [primaryRes, healthRes] = await Promise.all([
-    fetchCal("primary", "Primary Calendar", false),
-    healthCalId && healthCalId !== "primary"
-      ? fetchCal(healthCalId, LUMEN_HEALTH_CALENDAR_NAME, true)
-      : Promise.resolve({ mapped: [] as CachedGcalEventRecord[], rawItems: [] as any[] }),
-  ]);
+  const results = await Promise.allSettled(
+    Array.from(targetsById.values()).map((target) => fetchCal(target))
+  );
 
-  const combinedCached = [...primaryRes.mapped, ...healthRes.mapped];
+  const combinedCached: CachedGcalEventRecord[] = [];
+  const writableRawItems: any[] = [];
+  let authError: GcalAuthExpiredError | null = null;
+
+  for (const res of results) {
+    if (res.status === "fulfilled") {
+      combinedCached.push(...res.value.mapped);
+      writableRawItems.push(...res.value.rawItems);
+    } else if (res.reason instanceof GcalAuthExpiredError) {
+      authError = res.reason;
+    }
+  }
+
+  if (combinedCached.length === 0 && authError) {
+    throw authError;
+  }
+
   await replaceCachedGcalEventsForRange(startDateKey, endDateKey, combinedCached);
 
   // Two-way reconciliation for local synced tasks inside the pulled window
   const rawByEventId = new Map<string, any>();
-  for (const ev of [...primaryRes.rawItems, ...healthRes.rawItems]) {
+  for (const ev of writableRawItems) {
     if (ev?.id) rawByEventId.set(ev.id, ev);
   }
 
