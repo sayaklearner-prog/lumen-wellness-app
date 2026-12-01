@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   View,
   Text,
@@ -7,14 +7,16 @@ import {
   Easing,
   StyleSheet,
   Pressable,
-  Dimensions,
   Platform,
   Modal,
   TextInput,
-  ActivityIndicator,
   Alert,
   ScrollView,
+  useWindowDimensions,
+  NativeSyntheticEvent,
+  NativeScrollEvent,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import * as Linking from "expo-linking";
 import * as Haptics from "expo-haptics";
@@ -24,36 +26,276 @@ import { getGetMyProfileQueryKey } from "@workspace/api-client-react";
 import { GoogleIcon } from "@/components/GoogleIcon";
 import {
   saveGoogleUserSession,
-  getStoredGoogleUser,
   buildGoogleOAuthUrl,
   isCalendarOAuthUrl,
   parseGoogleAuthRedirect,
-  GoogleUser,
 } from "@/services/googleAuth";
 import { authService } from "@/services/authService";
 import { sheetsTelemetryService } from "@/services/sheetsTelemetryService";
-import THEME from "@/constants/theme";
-import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
+import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
+import { AnimatedProgressCircle } from "@/components/HealthRings";
+import { FadeGlideView } from "@/components/motion/FadeGlideView";
+import { PressableScale } from "@/components/motion/PressableScale";
+import { SplashDotRing } from "@/components/motion/SplashDotRing";
+import Svg, { Defs, RadialGradient, LinearGradient, Stop, Rect, Circle } from "react-native-svg";
 import {
   ArrowRight,
   ShieldCheck,
   Mail,
   CheckCircle2,
   X,
-  User,
   KeyRound,
-  RefreshCw,
   AlertCircle,
   Lock,
-  Plus,
   Sparkles,
+  Activity,
+  Watch,
+  CalendarDays,
+  Compass,
 } from "lucide-react-native";
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
+const IS_WEB = Platform.OS === "web";
+
+const COVER_HIGHLIGHTS = [
+  {
+    id: "score",
+    badge: "UNIFIED SCORE",
+    title: "5-Pillar Daily Health Digest",
+    desc: "Live synthesis of nutrition, movement, sleep recovery, hydration, and mindful screen balance.",
+    accent: "#10b981",
+    bg: "rgba(16, 185, 129, 0.14)",
+    icon: "activity" as const,
+  },
+  {
+    id: "watch",
+    badge: "50HZ BIO-WATCH",
+    title: "Real-Time Motion & BLE Telemetry",
+    desc: "24/7 hardware step tracking, exertion zones, cadence, and BLE wearable sync in one watch dial.",
+    accent: "#34d399",
+    bg: "rgba(52, 211, 153, 0.14)",
+    icon: "watch" as const,
+  },
+  {
+    id: "coach",
+    badge: "GEMINI + PLANNER",
+    title: "Schedule-Aware AI Coaching",
+    desc: "AI Coach reads your Google Calendar & Health Planner to recommend habits around your busy day.",
+    accent: "#38bdf8",
+    bg: "rgba(56, 189, 248, 0.14)",
+    icon: "calendar" as const,
+  },
+  {
+    id: "shield",
+    badge: "WELLBEING + SAFETY",
+    title: "UsageStats Focus & Clinical Shield",
+    desc: "Exact Android screen session buckets, DND focus blocks, emergency ICE ID & medication alerts.",
+    accent: "#a855f7",
+    bg: "rgba(168, 85, 247, 0.14)",
+    icon: "shield" as const,
+  },
+];
+
+function renderHighlightIcon(kind: "activity" | "watch" | "calendar" | "shield", color: string) {
+  switch (kind) {
+    case "activity":
+      return <Activity size={17} color={color} />;
+    case "watch":
+      return <Watch size={17} color={color} />;
+    case "calendar":
+      return <CalendarDays size={17} color={color} />;
+    case "shield":
+      return <ShieldCheck size={17} color={color} />;
+  }
+}
+
+function BioCoreCrest({ compact }: { compact: boolean }) {
+  const size = compact ? 156 : 182;
+  const center = size / 2;
+  const haloAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(haloAnim, {
+          toValue: 1,
+          duration: 2200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: !IS_WEB,
+        }),
+        Animated.timing(haloAnim, {
+          toValue: 0,
+          duration: 2200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: !IS_WEB,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [haloAnim]);
+
+  const haloScale = haloAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.97, 1.04],
+  });
+  const haloOpacity = haloAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.45, 0.85],
+  });
+
+  const r1 = compact ? 66 : 78;
+  const r2 = compact ? 54 : 64;
+  const r3 = compact ? 42 : 50;
+  const iconBoxSize = compact ? 58 : 68;
+
+  return (
+    <View style={styles.crestWrapper}>
+      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.crestHaloAura,
+            {
+              width: size + 26,
+              height: size + 26,
+              borderRadius: (size + 26) / 2,
+              opacity: haloOpacity,
+              transform: [{ scale: haloScale }],
+            },
+          ]}
+        />
+
+        <Svg width={size} height={size}>
+          <Defs>
+            <RadialGradient id="bioCoreGlow" cx="50%" cy="50%" r="50%">
+              <Stop offset="0%" stopColor="#10b981" stopOpacity="0.28" />
+              <Stop offset="65%" stopColor="#06b6d4" stopOpacity="0.08" />
+              <Stop offset="100%" stopColor="#050b08" stopOpacity="0" />
+            </RadialGradient>
+            <LinearGradient id="crestMoveGrad" x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0%" stopColor="#f43f5e" />
+              <Stop offset="100%" stopColor="#fb923c" />
+            </LinearGradient>
+            <LinearGradient id="crestBioGrad" x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0%" stopColor="#10b981" />
+              <Stop offset="100%" stopColor="#34d399" />
+            </LinearGradient>
+            <LinearGradient id="crestFocusGrad" x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0%" stopColor="#06b6d4" />
+              <Stop offset="100%" stopColor="#38bdf8" />
+            </LinearGradient>
+          </Defs>
+
+          <Circle cx={center} cy={center} r={size / 2} fill="url(#bioCoreGlow)" />
+
+          {/* Outer precision chronograph tick ring */}
+          <Circle
+            cx={center}
+            cy={center}
+            r={r1 + 8}
+            stroke="rgba(52, 211, 153, 0.24)"
+            strokeWidth={1.5}
+            strokeDasharray="1.5 7"
+            fill="none"
+          />
+
+          {/* Track rings */}
+          <Circle cx={center} cy={center} r={r1} stroke="rgba(244, 63, 94, 0.14)" strokeWidth={6} fill="none" />
+          <Circle cx={center} cy={center} r={r2} stroke="rgba(16, 185, 129, 0.16)" strokeWidth={6} fill="none" />
+          <Circle cx={center} cy={center} r={r3} stroke="rgba(56, 189, 248, 0.14)" strokeWidth={5.5} fill="none" />
+
+          {/* Animated cascading concentric arcs */}
+          <AnimatedProgressCircle
+            cx={center}
+            cy={center}
+            r={r1}
+            stroke="url(#crestMoveGrad)"
+            strokeWidth={6}
+            percentage={78}
+            delay={40}
+            duration={780}
+            replayKey="welcome-crest"
+          />
+          <AnimatedProgressCircle
+            cx={center}
+            cy={center}
+            r={r2}
+            stroke="url(#crestBioGrad)"
+            strokeWidth={6}
+            percentage={89}
+            delay={180}
+            duration={780}
+            replayKey="welcome-crest"
+          />
+          <AnimatedProgressCircle
+            cx={center}
+            cy={center}
+            r={r3}
+            stroke="url(#crestFocusGrad)"
+            strokeWidth={5.5}
+            percentage={72}
+            delay={320}
+            duration={780}
+            replayKey="welcome-crest"
+          />
+        </Svg>
+
+        {/* Official Glowing Emerald Emblem Center */}
+        <View
+          style={[
+            styles.crestEmblemBox,
+            {
+              width: iconBoxSize,
+              height: iconBoxSize,
+              borderRadius: iconBoxSize / 2,
+            },
+          ]}
+        >
+          <Image
+            source={require("../../assets/icon.png")}
+            style={{
+              width: iconBoxSize - 6,
+              height: iconBoxSize - 6,
+              borderRadius: (iconBoxSize - 6) / 2,
+            }}
+            resizeMode="cover"
+          />
+        </View>
+      </View>
+
+      {/* Compact Live System Badges */}
+      <View style={styles.crestBadgeStrip}>
+        <View style={styles.crestChip}>
+          <View style={[styles.crestChipDot, { backgroundColor: "#10b981" }]} />
+          <Text style={styles.crestChipText}>50Hz Motion</Text>
+        </View>
+        <View style={styles.crestChip}>
+          <View style={[styles.crestChipDot, { backgroundColor: "#38bdf8" }]} />
+          <Text style={styles.crestChipText}>Gemini AI</Text>
+        </View>
+        <View style={styles.crestChip}>
+          <View style={[styles.crestChipDot, { backgroundColor: "#a855f7" }]} />
+          <Text style={styles.crestChipText}>UsageStats</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
 
 export default function WelcomeScreen() {
   const router = useRouter();
   const qc = useQueryClient();
+  const insets = useSafeAreaInsets();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const isCompactHeight = winHeight < 750;
+  const cardWidth = Math.min(Math.max(260, winWidth - 40), 420);
+  const cardGap = 12;
+  const snapStep = cardWidth + cardGap;
+
+  // Carousel State
+  const carouselRef = useRef<ScrollView>(null);
+  const [activeSlide, setActiveSlide] = useState(0);
+  const autoPausedUntilRef = useRef(0);
 
   // Mode: "signup" | "signin"
   const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
@@ -377,105 +619,226 @@ export default function WelcomeScreen() {
     router.replace("/(tabs)");
   };
 
+  // Auto-advance showcase carousel smoothly every 4.2s unless paused or modal open
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (showOtpModal || isSigningInGoogle) return;
+      if (Date.now() < autoPausedUntilRef.current) return;
+      setActiveSlide((prev) => {
+        const next = (prev + 1) % COVER_HIGHLIGHTS.length;
+        carouselRef.current?.scrollTo({ x: next * snapStep, animated: true });
+        return next;
+      });
+    }, 4200);
+    return () => clearInterval(timer);
+  }, [showOtpModal, isSigningInGoogle, snapStep]);
+
+  const handleCarouselScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offsetX = e.nativeEvent.contentOffset.x;
+      if (snapStep <= 0) return;
+      const idx = Math.max(
+        0,
+        Math.min(COVER_HIGHLIGHTS.length - 1, Math.round(offsetX / snapStep))
+      );
+      if (idx !== activeSlide) {
+        setActiveSlide(idx);
+      }
+    },
+    [snapStep, activeSlide]
+  );
+
+  const jumpToSlide = (idx: number) => {
+    triggerHaptic();
+    autoPausedUntilRef.current = Date.now() + 6000;
+    setActiveSlide(idx);
+    carouselRef.current?.scrollTo({ x: idx * snapStep, animated: true });
+  };
+
   return (
     <View style={styles.container}>
       {/* ========================================================= */}
-      {/* FULLSCREEN BACKGROUND PHOTOGRAPHY (ROCK-SOLID STABLE)      */}
+      {/* OBSIDIAN BIO-OS ATMOSPHERIC CANVAS                        */}
       {/* ========================================================= */}
-      <Image
-        source={require("../../assets/cover-bg.png")}
-        style={styles.coverImageBg}
-        resizeMode="cover"
-      />
-
-      {/* Subtle Bottom Mountain Rock Contrast Gradient for Legibility */}
+      <AmbientAtmosphere variant="dashboard" />
       <Svg width="100%" height="100%" style={StyleSheet.absoluteFillObject} pointerEvents="none">
         <Defs>
-          <LinearGradient id="heroBottomVignette" x1="0%" y1="62%" x2="0%" y2="100%">
-            <Stop offset="0%" stopColor="#060c09" stopOpacity="0.0" />
-            <Stop offset="55%" stopColor="#060c09" stopOpacity="0.65" />
-            <Stop offset="100%" stopColor="#060c09" stopOpacity="0.94" />
-          </LinearGradient>
+          <RadialGradient id="welcomeTopAura" cx="50%" cy="28%" r="58%">
+            <Stop offset="0%" stopColor="#10b981" stopOpacity="0.18" />
+            <Stop offset="55%" stopColor="#0e3a2f" stopOpacity="0.10" />
+            <Stop offset="100%" stopColor="#050b08" stopOpacity="0" />
+          </RadialGradient>
         </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill="url(#heroBottomVignette)" />
+        <Rect x="0" y="0" width="100%" height="100%" fill="url(#welcomeTopAura)" />
       </Svg>
 
-      {/* Main Foreground Content */}
-      <View style={styles.content}>
-        {/* Top Minimalist Luxury Header */}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top + 10, Platform.OS === "ios" ? 50 : 28),
+            paddingBottom: Math.max(insets.bottom + 14, 22),
+          },
+        ]}
+      >
+        {/* Top Minimalist Obsidian Brand Bar */}
         <View style={styles.topHeader}>
-          <View style={{ flex: 1 }} />
-          <Pressable
-            style={styles.menuTriggerBtn}
+          <View style={styles.brandLockupRow}>
+            <Image
+              source={require("../../assets/icon.png")}
+              style={styles.topBrandIcon}
+              resizeMode="cover"
+            />
+            <View>
+              <View style={styles.brandTitleRow}>
+                <Text style={styles.luxuryBrandTitle}>LUMEN OS</Text>
+                <View style={styles.brandDot} />
+              </View>
+              <Text style={styles.topBrandSub}>BIO-INTELLIGENCE PLATFORM</Text>
+            </View>
+          </View>
+
+          <PressableScale
+            haptic="light"
+            style={styles.topSignInPill}
             onPress={handleOpenManualSignIn}
-            accessibilityLabel="Open Menu"
-            hitSlop={10}
+            accessibilityLabel="Sign In"
           >
-            <View style={styles.menuTriggerBar1} />
-            <View style={styles.menuTriggerBar2} />
-          </Pressable>
+            <Text style={styles.topSignInPillText}>Sign In</Text>
+          </PressableScale>
         </View>
 
-        {/* Flexible Spacer - Leaves the top & middle artwork fully visible */}
-        <View style={{ flex: 1 }} />
+        {/* Centerpiece: Glowing Emblem inside Concentric Health Rings + Clinical Headline */}
+        <FadeGlideView triggerKey="welcome-hero" duration={260} distance={10}>
+          <View style={[styles.heroBlock, isCompactHeight && { gap: 10 }]}>
+            <BioCoreCrest compact={isCompactHeight} />
 
-        {/* Bottom Action Area: Get Started + Sign in with Google */}
-        <View style={styles.bottomActionContainer}>
-          {/* Primary Action: Get Started Button */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.getStartedPillNew,
-              pressed && { opacity: 0.92, transform: [{ scale: 0.98 }] },
-            ]}
-            onPress={() => {
-              triggerHaptic();
-              setAuthMode("signup");
-              setShowOtpModal(true);
+            <View style={styles.heroHeadlineWrap}>
+              <Text style={[styles.heroHeadline, isCompactHeight && { fontSize: 25, lineHeight: 30 }]}>
+                Your Daily{" "}
+                <Text style={styles.heroHeadlineAccent}>Bio-Intelligence OS</Text>
+              </Text>
+              <Text style={styles.heroSubheadline}>
+                Precision biomarkers, 50Hz motion telemetry, schedule-aware AI coaching & mindful screen protection.
+              </Text>
+            </View>
+          </View>
+        </FadeGlideView>
+
+        {/* Swipeable 4-Card Feature Showcase Carousel */}
+        <View style={styles.carouselSection}>
+          <ScrollView
+            ref={carouselRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            decelerationRate="fast"
+            snapToInterval={snapStep}
+            snapToAlignment="start"
+            scrollEventThrottle={32}
+            style={IS_WEB ? ({ scrollSnapType: "x mandatory" } as any) : undefined}
+            onScrollBeginDrag={() => {
+              autoPausedUntilRef.current = Date.now() + 6500;
             }}
+            onScroll={handleCarouselScroll}
+            contentContainerStyle={styles.carouselTrack}
+          >
+            {COVER_HIGHLIGHTS.map((item) => (
+              <View
+                key={item.id}
+                style={[
+                  styles.featureCard,
+                  { width: cardWidth, marginRight: cardGap },
+                  IS_WEB ? ({ scrollSnapAlign: "start" } as any) : undefined,
+                ]}
+              >
+                <View style={[styles.featureIconBadge, { backgroundColor: item.bg, borderColor: item.accent + "45" }]}>
+                  {renderHighlightIcon(item.icon, item.accent)}
+                </View>
+                <View style={styles.featureCopyCol}>
+                  <Text style={[styles.featureOverline, { color: item.accent }]} numberOfLines={1}>
+                    {item.badge}
+                  </Text>
+                  <Text style={styles.featureTitle} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <Text style={styles.featureDesc} numberOfLines={2}>
+                    {item.desc}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+
+          {/* Animated Pagination Indicator Dots */}
+          <View style={styles.dotsRow}>
+            {COVER_HIGHLIGHTS.map((item, idx) => {
+              const isActive = idx === activeSlide;
+              return (
+                <Pressable
+                  key={item.id}
+                  hitSlop={8}
+                  onPress={() => jumpToSlide(idx)}
+                  accessibilityLabel={`Show feature ${idx + 1}`}
+                  style={[
+                    styles.carouselDot,
+                    isActive && styles.carouselDotActive,
+                  ]}
+                />
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Bottom Auth Dock: Get Started + Google Sign-In + Clean Footer Row */}
+        <View style={styles.bottomActionContainer}>
+          <PressableScale
+            haptic="medium"
+            style={styles.getStartedPillNew}
+            onPress={handleOpenManualSignUp}
           >
             <Text style={styles.getStartedTextNew}>Get Started</Text>
             <View style={styles.arrowCircleNew}>
               <ArrowRight size={18} color="#050b08" strokeWidth={2.6} />
             </View>
-          </Pressable>
+          </PressableScale>
 
-          {/* Secondary Action: Sign in with Google Button */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.coverGoogleBtnNew,
-              pressed && { opacity: 0.90, transform: [{ scale: 0.98 }] },
-            ]}
-            onPress={() => {
-              triggerHaptic();
-              handleGoogleAuthPress();
-            }}
+          <PressableScale
+            haptic="light"
+            style={styles.coverGoogleBtnNew}
+            onPress={handleGoogleAuthPress}
             disabled={isLoading || isSigningInGoogle}
           >
             {isSigningInGoogle ? (
-              <ActivityIndicator size="small" color="#0b1612" />
+              <SplashDotRing size={22} />
             ) : (
               <>
                 <GoogleIcon size={20} />
-                <Text style={styles.coverGoogleBtnTextNew}>Sign in with Google</Text>
+                <Text style={styles.coverGoogleBtnTextNew}>Continue with Google</Text>
               </>
             )}
-          </Pressable>
+          </PressableScale>
 
-          {/* Sign In Prompt Link */}
-          <View style={styles.signInPromptRow}>
-            <Text style={styles.signInPromptText}>Already have an account? </Text>
+          {/* Clean Footer Row: Sign In + Explore as Guest */}
+          <View style={styles.footerAuthRow}>
+            <Pressable onPress={handleOpenManualSignIn} hitSlop={8}>
+              <Text style={styles.signInPromptText}>
+                Member? <Text style={styles.signInLinkText}>Sign In</Text>
+              </Text>
+            </Pressable>
+            <View style={styles.footerDotSeparator} />
             <Pressable
-              onPress={() => {
-                triggerHaptic();
-                handleOpenManualSignIn();
-              }}
+              onPress={handleGuestBypass}
               hitSlop={8}
+              style={styles.guestFooterBtn}
             >
-              <Text style={styles.signInLinkText}>Sign In</Text>
+              <Compass size={13} color="#94a3b8" />
+              <Text style={styles.guestFooterText}>Explore as Guest</Text>
             </Pressable>
           </View>
         </View>
-      </View>
+      </ScrollView>
 
       {/* ========================================================= */}
       {/* REDESIGNED LUXURY EMAIL VERIFICATION POP-UP                */}
@@ -589,7 +952,7 @@ export default function WelcomeScreen() {
                 <Pressable
                   style={styles.modalGoogleBtn}
                   onPress={handleGoogleAuthPress}
-                  disabled={isLoading}
+                  disabled={isLoading || isSigningInGoogle}
                 >
                   <GoogleIcon size={20} />
                   <Text style={styles.modalGoogleBtnText}>
@@ -638,7 +1001,7 @@ export default function WelcomeScreen() {
                   disabled={otpSending}
                 >
                   {otpSending ? (
-                    <ActivityIndicator size="small" color="#161b18" />
+                    <SplashDotRing size={20} />
                   ) : (
                     <>
                       <Text style={styles.modalActionPillText}>
@@ -741,7 +1104,7 @@ export default function WelcomeScreen() {
                   disabled={otpCode.length !== 6 || otpVerifying}
                 >
                   {otpVerifying ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
+                    <SplashDotRing size={20} />
                   ) : (
                     <>
                       <ShieldCheck size={18} color="#ffffff" strokeWidth={2.4} />
@@ -775,7 +1138,7 @@ export default function WelcomeScreen() {
       {isSigningInGoogle && (
         <View style={styles.googleRedirectOverlay}>
           <View style={styles.googleRedirectBox}>
-            <ActivityIndicator size="large" color="#4285f4" />
+            <SplashDotRing size={38} />
             <Text style={styles.googleRedirectTitle}>Connecting to Google...</Text>
             <Text style={styles.googleRedirectSub}>
               Opening official accounts.google.com in browser
@@ -790,43 +1153,51 @@ export default function WelcomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#080e0b",
+    backgroundColor: "#050b08",
   },
-  coverImageBg: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: "100%",
-    height: "100%",
-  },
-  content: {
-    flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: Platform.OS === "ios" ? 54 : 36,
-    paddingBottom: Platform.OS === "ios" ? 38 : 22,
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 20,
     justifyContent: "space-between",
+    gap: 16,
   },
 
-  // Top Minimalist Luxury Header
+  // Top Minimalist Obsidian Header
   topHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 6,
+  },
+  brandLockupRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  topBrandIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.35)",
   },
   brandTitleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 6,
   },
   luxuryBrandTitle: {
-    fontSize: 20,
-    fontWeight: "800",
+    fontSize: 14,
+    fontWeight: "900",
     color: "#ffffff",
-    letterSpacing: 6,
+    letterSpacing: 2.2,
     textTransform: "uppercase",
+  },
+  topBrandSub: {
+    fontSize: 8.5,
+    fontWeight: "700",
+    color: "#10b981",
+    letterSpacing: 1.4,
+    marginTop: 1,
   },
   brandDot: {
     width: 6,
@@ -839,54 +1210,174 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 3,
   },
-  menuTriggerBtn: {
-    width: 36,
-    height: 36,
-    alignItems: "flex-end",
-    justifyContent: "center",
-    gap: 5,
+  topSignInPill: {
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.30)",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
-  menuTriggerBar1: {
-    width: 22,
-    height: 2,
-    backgroundColor: "#ffffff",
-    borderRadius: 1,
-  },
-  menuTriggerBar2: {
-    width: 15,
-    height: 2,
-    backgroundColor: "#ffffff",
-    borderRadius: 1,
+  topSignInPillText: {
+    color: "#e2ece7",
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 0.2,
   },
 
-  // Hero Headline & Action Buttons
-  heroTextContainer: {
-    marginTop: "auto",
-    marginBottom: "auto",
-    paddingVertical: 14,
-    width: "100%",
-    paddingRight: 10,
+  // Bio-Core Crest & Hero Headline
+  heroBlock: {
+    alignItems: "center",
+    gap: 14,
+  },
+  crestWrapper: {
+    alignItems: "center",
+    gap: 10,
+  },
+  crestHaloAura: {
+    position: "absolute",
+    backgroundColor: "rgba(16, 185, 129, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.16)",
+  },
+  crestEmblemBox: {
+    position: "absolute",
+    backgroundColor: "#06140e",
+    borderWidth: 1.5,
+    borderColor: "rgba(52, 211, 153, 0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#10b981",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  crestBadgeStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    flexWrap: "wrap",
+    gap: 7,
+  },
+  crestChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(10, 24, 19, 0.9)",
+    borderWidth: 1,
+    borderColor: "rgba(200, 218, 210, 0.14)",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  crestChipDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  crestChipText: {
+    color: "#cbd5e1",
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 0.2,
+  },
+  heroHeadlineWrap: {
+    alignItems: "center",
+    paddingHorizontal: 6,
+    gap: 6,
   },
   heroHeadline: {
-    fontSize: 38,
+    fontSize: 28,
     fontWeight: "900",
     color: "#ffffff",
-    lineHeight: 42,
-    letterSpacing: -1.0,
+    lineHeight: 33,
+    letterSpacing: -0.7,
+    textAlign: "center",
+  },
+  heroHeadlineAccent: {
+    color: "#34d399",
   },
   heroSubheadline: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "rgba(255, 255, 255, 0.90)",
-    lineHeight: 22,
-    marginTop: 10,
+    fontSize: 13,
+    fontWeight: "500",
+    color: "#94a3b8",
+    lineHeight: 19,
+    textAlign: "center",
+    maxWidth: 340,
   },
 
-  // New High-End Cover Action Container & Buttons
+  // 4-Card Auto-Advancing Feature Carousel
+  carouselSection: {
+    width: "100%",
+    gap: 10,
+  },
+  carouselTrack: {
+    paddingRight: 4,
+  },
+  featureCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "rgba(9, 22, 17, 0.92)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.24)",
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  featureIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  featureCopyCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  featureOverline: {
+    fontSize: 9.5,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+  },
+  featureTitle: {
+    color: "#f8fafc",
+    fontSize: 14,
+    fontWeight: "800",
+    letterSpacing: -0.2,
+  },
+  featureDesc: {
+    color: "#94a3b8",
+    fontSize: 11.5,
+    lineHeight: 15.5,
+    fontWeight: "500",
+  },
+  dotsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  carouselDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "rgba(148, 163, 184, 0.35)",
+  },
+  carouselDotActive: {
+    width: 22,
+    backgroundColor: "#10b981",
+  },
+
+  // Bottom Action Container & Buttons
   bottomActionContainer: {
     width: "100%",
-    gap: 12,
-    paddingBottom: Platform.OS === "ios" ? 18 : 10,
+    gap: 10,
   },
   getStartedPillNew: {
     height: 54,
@@ -906,7 +1397,7 @@ const styles = StyleSheet.create({
   getStartedTextNew: {
     color: "#050b08",
     fontSize: 16,
-    fontWeight: "800",
+    fontWeight: "900",
     letterSpacing: -0.2,
   },
   arrowCircleNew: {
@@ -918,9 +1409,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   coverGoogleBtnNew: {
-    height: 52,
+    height: 50,
     backgroundColor: "#ffffff",
-    borderRadius: 26,
+    borderRadius: 25,
     paddingHorizontal: 20,
     flexDirection: "row",
     alignItems: "center",
@@ -938,22 +1429,38 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: -0.2,
   },
-  signInPromptRow: {
+  footerAuthRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 12,
     paddingTop: 4,
   },
   signInPromptText: {
-    color: "rgba(255, 255, 255, 0.75)",
-    fontSize: 13,
+    color: "rgba(255, 255, 255, 0.72)",
+    fontSize: 12.5,
     fontWeight: "500",
   },
   signInLinkText: {
     color: "#34d399",
-    fontSize: 13,
+    fontSize: 12.5,
+    fontWeight: "800",
+  },
+  footerDotSeparator: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: "rgba(148, 163, 184, 0.45)",
+  },
+  guestFooterBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  guestFooterText: {
+    color: "#94a3b8",
+    fontSize: 12.5,
     fontWeight: "700",
-    textDecorationLine: "underline",
   },
 
   actionsColumn: {
