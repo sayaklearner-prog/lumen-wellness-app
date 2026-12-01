@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -21,6 +21,7 @@ import {
   Bell,
   Briefcase,
   Calendar as CalendarIcon,
+  CalendarCheck,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -29,7 +30,10 @@ import {
   Clock,
   Dumbbell,
   Edit3,
+  Flag,
   HeartPulse,
+  Lock,
+  LogIn,
   MapPin,
   Menu,
   Moon,
@@ -75,6 +79,7 @@ import {
   getCalendarConnection,
   getStoredGoogleUser,
   isCalendarTokenValid,
+  isEligibleForGoogleCalendar,
   saveCalendarConnection,
 } from "@/services/googleAuth";
 import {
@@ -93,6 +98,9 @@ import {
   scheduleLocalNotification,
   stringToAlarmId,
 } from "@/services/notifications";
+import { subscribeNutritionChanges } from "@/services/nutritionSync";
+import { fitnessWatchSensor } from "@/services/fitnessWatchSensor";
+import { storage } from "@/services/storage";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DURATION_OPTIONS = [15, 30, 45, 60, 90];
@@ -285,6 +293,8 @@ export default function HealthCalendarScreen() {
   // Data state
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [gcalConn, setGcalConn] = useState<GoogleCalendarConnection | null>(null);
+  const [calendarEligible, setCalendarEligible] = useState<boolean>(false);
+  const [authProviderMode, setAuthProviderMode] = useState<"google" | "email_otp" | "guest">("guest");
   const [monthTasks, setMonthTasks] = useState<PlannerTaskRecord[]>([]);
   const [monthEvents, setMonthEvents] = useState<CachedGcalEventRecord[]>([]);
   const [monthHealthMap, setMonthHealthMap] = useState<Record<string, DailyHealthRecord>>({});
@@ -301,6 +311,7 @@ export default function HealthCalendarScreen() {
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [taskTitle, setTaskTitle] = useState<string>("");
   const [taskNotes, setTaskNotes] = useState<string>("");
+  const [taskDateKey, setTaskDateKey] = useState<string>("");
   const [taskTime, setTaskTime] = useState<string>("09:00");
   const [taskAnytime, setTaskAnytime] = useState<boolean>(false);
   const [taskDuration, setTaskDuration] = useState<number>(30);
@@ -329,14 +340,22 @@ export default function HealthCalendarScreen() {
     });
   }, [selectedDateKey, viewMonth]);
 
-  const tokenValid = useMemo(() => isCalendarTokenValid(gcalConn), [gcalConn]);
+  const lastDigestAutoPushSigRef = useRef<string>("");
+  const digestAutoPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const watchSnapshotThrottleRef = useRef<number>(0);
+
+  const tokenValid = useMemo(
+    () => calendarEligible && isCalendarTokenValid(gcalConn),
+    [calendarEligible, gcalConn]
+  );
 
   const loadLocalCalendarState = useCallback(async () => {
     const startKey = gridData.rangeStart;
     const endKey = gridData.rangeEnd;
 
     try {
-      const [prof, conn, tasks, events, records, todaySnap] = await Promise.all([
+      const [elig, prof, conn, tasks, events, records, todaySnap] = await Promise.all([
+        isEligibleForGoogleCalendar(),
         getProfileState().catch(() => null),
         getCalendarConnection().catch(() => null),
         getPlannerTasksForRange(startKey, endKey, false).catch(() => [] as PlannerTaskRecord[]),
@@ -345,8 +364,10 @@ export default function HealthCalendarScreen() {
         computeAndSaveDailySnapshot(selectedDateKey).catch(() => null),
       ]);
 
+      setCalendarEligible(elig.eligible);
+      setAuthProviderMode(elig.provider);
       setProfile(prof);
-      setGcalConn(conn);
+      setGcalConn(elig.eligible ? conn : null);
       setMonthTasks(tasks);
       setMonthEvents(events);
 
@@ -366,6 +387,16 @@ export default function HealthCalendarScreen() {
 
   const triggerSync = useCallback(
     async (silentIfDisconnected: boolean = false) => {
+      const elig = await isEligibleForGoogleCalendar();
+      if (!elig.eligible) {
+        if (!silentIfDisconnected) {
+          setStatusBanner({
+            text: "Sign in with Email OTP or Google to connect Google Calendar.",
+            tone: "warn",
+          });
+        }
+        return;
+      }
       const conn = await getCalendarConnection();
       if (!conn || !isCalendarTokenValid(conn)) {
         if (!silentIfDisconnected) {
@@ -465,6 +496,60 @@ export default function HealthCalendarScreen() {
     return () => window.removeEventListener("lumenCalendarConnected", onConnected);
   }, [triggerSync]);
 
+  // Simultaneous live Daily Health Digest sync across Home Dashboard, Watch Sensor, Nutrition & 'Lumen Health'
+  const refreshLiveDigestSnapshot = useCallback(
+    async (forceAutoSync: boolean = false) => {
+      try {
+        const snap = await computeAndSaveDailySnapshot(selectedDateKey);
+        if (!snap) return;
+        setSelectedSnapshot(snap);
+        setMonthHealthMap((prev) => ({ ...prev, [snap.date]: snap }));
+
+        if (
+          snap.date === todayKey &&
+          calendarEligible &&
+          tokenValid &&
+          gcalConn?.autoSyncDigest
+        ) {
+          const sig = `${snap.date}:${snap.overallScore.toFixed(1)}:${Math.floor(
+            snap.steps / 50
+          )}:${snap.nutritionScore.toFixed(1)}:${snap.sleepHours.toFixed(1)}:${snap.hydrationMl}`;
+          if (forceAutoSync || sig !== lastDigestAutoPushSigRef.current) {
+            lastDigestAutoPushSigRef.current = sig;
+            if (digestAutoPushTimerRef.current) {
+              clearTimeout(digestAutoPushTimerRef.current);
+            }
+            digestAutoPushTimerRef.current = setTimeout(() => {
+              syncDailyHealthDigestToGcal(snap.date).catch(() => {});
+            }, forceAutoSync ? 800 : 4000);
+          }
+        }
+      } catch {}
+    },
+    [selectedDateKey, todayKey, calendarEligible, tokenValid, gcalConn?.autoSyncDigest]
+  );
+
+  useEffect(() => {
+    const unsubNutrition = subscribeNutritionChanges(() => {
+      refreshLiveDigestSnapshot(true);
+    });
+    const unsubWatch = fitnessWatchSensor.subscribe(() => {
+      if (selectedDateKey !== todayKey) return;
+      const now = Date.now();
+      if (now - watchSnapshotThrottleRef.current < 3000) return;
+      watchSnapshotThrottleRef.current = now;
+      refreshLiveDigestSnapshot(false);
+    });
+    return () => {
+      unsubNutrition();
+      unsubWatch();
+      if (digestAutoPushTimerRef.current) {
+        clearTimeout(digestAutoPushTimerRef.current);
+        digestAutoPushTimerRef.current = null;
+      }
+    };
+  }, [selectedDateKey, todayKey, refreshLiveDigestSnapshot]);
+
   // Auto-dismiss transient status banner after 4.5s
   useEffect(() => {
     if (!statusBanner) return;
@@ -492,9 +577,36 @@ export default function HealthCalendarScreen() {
     }
   };
 
+  const handleUpgradeToSignIn = async () => {
+    fireHaptic("light");
+    await storage.removeItem("lumen_auth_token");
+    await storage.removeItem("lumen_auth_provider");
+    await storage.removeItem("lumen_verified_email");
+    if (typeof window !== "undefined" && window.localStorage) {
+      try {
+        window.localStorage.removeItem("lumen_auth_token");
+        window.localStorage.removeItem("lumen_auth_provider");
+        window.localStorage.removeItem("lumen_verified_email");
+      } catch {}
+    }
+    router.replace("/(auth)/welcome");
+  };
+
   const handleConnectGoogleCalendar = async () => {
     fireHaptic("light");
     try {
+      const elig = await isEligibleForGoogleCalendar();
+      if (!elig.eligible) {
+        Alert.alert(
+          "Sign In Required for Google Calendar",
+          "Guest mode supports full local tasks, native alarms, and Daily Health Digest offline. Sign in with Email OTP or Google to enable two-way Google Calendar sync & Holidays.",
+          [
+            { text: "Keep Using Offline", style: "cancel" },
+            { text: "Sign In / Upgrade", onPress: handleUpgradeToSignIn },
+          ]
+        );
+        return;
+      }
       const storedGoogle = await getStoredGoogleUser();
       const loginHint = gcalConn?.connectedEmail || storedGoogle?.email;
       const authUrl = buildGoogleCalendarOAuthUrl(loginHint);
@@ -533,6 +645,10 @@ export default function HealthCalendarScreen() {
   };
 
   const handlePushDigestOnly = async () => {
+    if (!calendarEligible) {
+      handleConnectGoogleCalendar();
+      return;
+    }
     if (!tokenValid) {
       handleConnectGoogleCalendar();
       return;
@@ -573,10 +689,18 @@ export default function HealthCalendarScreen() {
     const map: Record<string, boolean> = {};
     for (const t of monthTasks) map[t.scheduledDate] = true;
     for (const e of monthEvents) {
-      if (!e.isLumenDigest) map[e.dateKey] = true;
+      if (!e.isLumenDigest && !e.isHoliday) map[e.dateKey] = true;
     }
     return map;
   }, [monthTasks, monthEvents]);
+
+  const dayHolidayIndicators = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const e of monthEvents) {
+      if (e.isHoliday) map[e.dateKey] = true;
+    }
+    return map;
+  }, [monthEvents]);
 
   // All-day banner events + chronological timed timeline + open gaps
   const { allDayEvents, timelineItems, anytimeTasks } = useMemo(() => {
@@ -662,12 +786,13 @@ export default function HealthCalendarScreen() {
     setEditingTaskId(null);
     setTaskTitle("");
     setTaskNotes("");
+    setTaskDateKey(selectedDateKey);
     setTaskAnytime(!prefillTime);
     setTaskTime(prefillTime || "09:00");
     setTaskDuration(prefillDuration && prefillDuration <= 90 ? Math.max(15, prefillDuration) : 30);
     setTaskCategory("health");
     setTaskPriority("medium");
-    setTaskSyncToGcal(tokenValid);
+    setTaskSyncToGcal(calendarEligible && tokenValid);
     setTaskAlarmEnabled(false);
     setShowTaskModal(true);
   };
@@ -677,12 +802,13 @@ export default function HealthCalendarScreen() {
     setEditingTaskId(task.id);
     setTaskTitle(task.title);
     setTaskNotes(task.notes || "");
+    setTaskDateKey(task.scheduledDate);
     setTaskAnytime(!task.startTime);
     setTaskTime(task.startTime || "09:00");
     setTaskDuration(task.durationMinutes || 30);
     setTaskCategory(task.category);
     setTaskPriority(task.priority);
-    setTaskSyncToGcal(task.syncToGcal);
+    setTaskSyncToGcal(calendarEligible ? task.syncToGcal : false);
     setTaskAlarmEnabled(task.alarmEnabled);
     setShowTaskModal(true);
   };
@@ -699,11 +825,16 @@ export default function HealthCalendarScreen() {
       ? monthTasks.find((t) => t.id === editingTaskId)
       : undefined;
     const taskId = existing?.id || `task-${Date.now()}`;
-    const resolvedStartTime = taskAnytime ? undefined : taskTime.trim() || "09:00";
+    const rawTime = taskTime.trim();
+    const normalizedTime = /^\d{1,2}:\d{2}$/.test(rawTime)
+      ? rawTime.padStart(5, "0")
+      : "09:00";
+    const resolvedStartTime = taskAnytime ? undefined : normalizedTime;
     const enableAlarm = Boolean(taskAlarmEnabled && resolvedStartTime);
+    const effectiveDateKey = taskDateKey || existing?.scheduledDate || selectedDateKey;
+    const effectiveSyncToGcal = calendarEligible ? taskSyncToGcal : false;
 
     let alarmId = existing?.alarmId;
-    const targetDateKey = existing?.scheduledDate || selectedDateKey;
     if (enableAlarm && resolvedStartTime) {
       alarmId = alarmId || `rem-${taskId}`;
       const alarmRec = {
@@ -717,7 +848,7 @@ export default function HealthCalendarScreen() {
         createdAt: nowIso,
       };
       await saveAlarm(alarmRec);
-      const [ay, am, ad] = targetDateKey.split("-").map(Number);
+      const [ay, am, ad] = effectiveDateKey.split("-").map(Number);
       const [ah, amin] = resolvedStartTime.split(":").map(Number);
       const triggerAt = new Date(ay, (am || 1) - 1, ad || 1, ah || 9, amin || 0, 0).getTime();
       if (triggerAt > Date.now()) {
@@ -741,7 +872,7 @@ export default function HealthCalendarScreen() {
       id: taskId,
       title: cleanTitle,
       notes: taskNotes.trim() || undefined,
-      scheduledDate: existing?.scheduledDate || selectedDateKey,
+      scheduledDate: effectiveDateKey,
       startTime: resolvedStartTime,
       durationMinutes: taskDuration,
       category: taskCategory,
@@ -749,28 +880,31 @@ export default function HealthCalendarScreen() {
       completed: existing?.completed ?? false,
       alarmEnabled: enableAlarm,
       alarmId,
-      syncToGcal: taskSyncToGcal,
+      syncToGcal: effectiveSyncToGcal,
       gcalEventId: existing?.gcalEventId,
       gcalCalendarId: existing?.gcalCalendarId,
-      syncStatus: taskSyncToGcal ? "pending_push" : "local",
+      syncStatus: effectiveSyncToGcal ? "pending_push" : "local",
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
     };
 
     await savePlannerTask(draft);
     setShowTaskModal(false);
+    if (effectiveDateKey !== selectedDateKey) {
+      handleSelectDate(effectiveDateKey);
+    }
     fireHaptic("success");
     await loadLocalCalendarState();
 
     // Push to Google Calendar immediately if connected & enabled
-    if (taskSyncToGcal && tokenValid) {
+    if (effectiveSyncToGcal && tokenValid) {
       try {
         await pushTaskToGoogleCalendar(draft);
         await loadLocalCalendarState();
       } catch (err) {
         console.warn("Background GCal task push queued:", err);
       }
-    } else if (!taskSyncToGcal && existing?.gcalEventId && tokenValid) {
+    } else if (!effectiveSyncToGcal && existing?.gcalEventId && tokenValid) {
       try {
         await deleteTaskFromGoogleCalendar(existing);
         await savePlannerTask({
@@ -993,7 +1127,33 @@ export default function HealthCalendarScreen() {
         )}
 
         {/* Google Calendar Connection & Two-Way Sync Card */}
-        {!gcalConn ? (
+        {!calendarEligible ? (
+          <View style={styles.gcalLockedCard}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <View style={styles.gcalLockedBadge}>
+                <Lock size={18} color="#f59e0b" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.gcalLockedTitle}>
+                  Guest Mode • Local Planner Active
+                </Text>
+                <Text style={styles.gcalLockedSub}>
+                  Local tasks, alarms, AI scheduling & your Daily Health Digest work offline. Sign in via Email OTP or Google to unlock two-way Google Calendar & Holiday sync.
+                </Text>
+              </View>
+            </View>
+            <PressableScale
+              haptic="light"
+              onPress={handleUpgradeToSignIn}
+              style={styles.gcalUpgradeBtn}
+            >
+              <LogIn size={14} color="#06140e" strokeWidth={2.5} />
+              <Text style={styles.gcalUpgradeBtnText}>
+                Sign In with Email OTP or Google
+              </Text>
+            </PressableScale>
+          </View>
+        ) : !gcalConn ? (
           <View style={styles.gcalConnectCard}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
               <View style={styles.gcalLogoBadge}>
@@ -1002,7 +1162,7 @@ export default function HealthCalendarScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.gcalConnectTitle}>Connect Google Calendar</Text>
                 <Text style={styles.gcalConnectSub}>
-                  Two-way sync your schedule, tasks & daily biometric digest without affecting your Lumen account.
+                  Two-way sync your schedule, Holidays & daily biometric digest without affecting your Lumen account ({authProviderMode === "google" ? "Google" : "Email OTP"}).
                 </Text>
               </View>
             </View>
@@ -1140,6 +1300,7 @@ export default function HealthCalendarScreen() {
               const isToday = cell.dateKey === todayKey;
               const rec = monthHealthMap[cell.dateKey];
               const hasSchedule = Boolean(dayTaskIndicators[cell.dateKey]);
+              const hasHoliday = Boolean(dayHolidayIndicators[cell.dateKey]);
               const scoreDotColor =
                 rec && rec.overallScore > 0
                   ? rec.overallScore >= 7.5
@@ -1185,6 +1346,14 @@ export default function HealthCalendarScreen() {
                         ]}
                       />
                     )}
+                    {hasHoliday && (
+                      <View
+                        style={[
+                          styles.microDot,
+                          { backgroundColor: isSelected ? "#78350f" : "#f59e0b" },
+                        ]}
+                      />
+                    )}
                   </View>
                 </Pressable>
               );
@@ -1196,7 +1365,11 @@ export default function HealthCalendarScreen() {
         <View style={styles.digestCard}>
           <View style={styles.digestHeaderRow}>
             <View>
-              <Text style={styles.digestOverline}>DAILY HEALTH DIGEST</Text>
+              <Text style={styles.digestOverline}>
+                {selectedDateKey === todayKey
+                  ? "DAILY HEALTH DIGEST • LIVE SYNC"
+                  : "DAILY HEALTH DIGEST"}
+              </Text>
               <Text style={styles.digestTitle}>Biometric Summary</Text>
             </View>
             <View style={styles.digestOverallPill}>
@@ -1265,7 +1438,7 @@ export default function HealthCalendarScreen() {
           </View>
 
           <View style={styles.digestFooter}>
-            {gcalConn && (
+            {calendarEligible && gcalConn && (
               <View style={styles.autoSyncRow}>
                 <Text style={styles.autoSyncLabel}>Auto-sync</Text>
                 <Switch
@@ -1281,15 +1454,28 @@ export default function HealthCalendarScreen() {
               haptic="light"
               onPress={handlePushDigestOnly}
               disabled={isPushingDigest}
-              style={[styles.pushDigestBtn, !gcalConn && { flex: 1 }]}
+              style={[
+                styles.pushDigestBtn,
+                (!calendarEligible || !gcalConn) && { flex: 1 },
+                !calendarEligible && styles.pushDigestBtnLocked,
+              ]}
             >
               {isPushingDigest ? (
                 <ActivityIndicator size="small" color="#ffffff" />
+              ) : !calendarEligible ? (
+                <Lock size={13} color="#fde68a" />
               ) : (
                 <CalendarIcon size={13} color="#ffffff" />
               )}
-              <Text style={styles.pushDigestBtnText}>
-                {tokenValid
+              <Text
+                style={[
+                  styles.pushDigestBtnText,
+                  !calendarEligible && { color: "#fde68a" },
+                ]}
+              >
+                {!calendarEligible
+                  ? "Local Digest • Sign In to Sync Google Calendar"
+                  : tokenValid
                   ? isPushingDigest
                     ? "Publishing..."
                     : "Sync Digest to 'Lumen Health'"
@@ -1356,29 +1542,45 @@ export default function HealthCalendarScreen() {
         <FadeGlideView triggerKey={`${activeSegment}-${selectedDateKey}`}>
           {activeSegment === "timeline" ? (
             <View style={{ gap: 10 }}>
-              {/* All-day events (Google Calendar + Lumen Health Digest) */}
+              {/* All-day events (Google Calendar, Holidays + Lumen Health Digest) */}
               {allDayEvents.map((ev) => (
                 <View
                   key={ev.id}
                   style={[
                     styles.allDayCard,
                     ev.isLumenDigest && styles.allDayDigestCard,
+                    ev.isHoliday && styles.allDayHolidayCard,
                   ]}
                 >
                   <View style={styles.allDayHeader}>
                     <View
                       style={[
                         styles.sourceBadge,
-                        ev.isLumenHealth ? styles.sourceBadgeHealth : styles.sourceBadgePrimary,
+                        ev.isHoliday
+                          ? styles.sourceBadgeHoliday
+                          : ev.isLumenHealth
+                          ? styles.sourceBadgeHealth
+                          : styles.sourceBadgePrimary,
+                        ev.isHoliday && { flexDirection: "row", alignItems: "center", gap: 4 },
                       ]}
                     >
-                      <Text style={styles.sourceBadgeText}>
-                        {ev.isLumenHealth ? "LUMEN HEALTH • ALL DAY" : "GOOGLE CALENDAR • ALL DAY"}
+                      {ev.isHoliday && <Flag size={10} color="#fde68a" />}
+                      <Text
+                        style={[
+                          styles.sourceBadgeText,
+                          ev.isHoliday && { color: "#fde68a" },
+                        ]}
+                      >
+                        {ev.isHoliday
+                          ? "HOLIDAY • ALL DAY"
+                          : ev.isLumenHealth
+                          ? "LUMEN HEALTH • ALL DAY"
+                          : "GOOGLE CALENDAR • ALL DAY"}
                       </Text>
                     </View>
                   </View>
                   <Text style={styles.allDayTitle}>{ev.summary}</Text>
-                  {ev.isLumenDigest && ev.description ? (
+                  {(ev.isLumenDigest || ev.isHoliday) && ev.description ? (
                     <Text style={styles.allDayDesc} numberOfLines={3}>
                       {ev.description}
                     </Text>
@@ -1408,11 +1610,23 @@ export default function HealthCalendarScreen() {
                 if (item.kind === "gcal") {
                   const ev = item.event;
                   return (
-                    <View key={ev.id} style={styles.gcalEventCard}>
+                    <View
+                      key={ev.id}
+                      style={[
+                        styles.gcalEventCard,
+                        ev.isHoliday && styles.gcalHolidayCard,
+                      ]}
+                    >
                       <View
                         style={[
                           styles.timelineAccentBar,
-                          { backgroundColor: ev.isLumenHealth ? "#10b981" : "#3b82f6" },
+                          {
+                            backgroundColor: ev.isHoliday
+                              ? "#f59e0b"
+                              : ev.isLumenHealth
+                              ? "#10b981"
+                              : "#3b82f6",
+                          },
                         ]}
                       />
                       <View style={{ flex: 1 }}>
@@ -1423,11 +1637,24 @@ export default function HealthCalendarScreen() {
                           <View
                             style={[
                               styles.sourceBadge,
-                              ev.isLumenHealth ? styles.sourceBadgeHealth : styles.sourceBadgePrimary,
+                              ev.isHoliday
+                                ? styles.sourceBadgeHoliday
+                                : ev.isLumenHealth
+                                ? styles.sourceBadgeHealth
+                                : styles.sourceBadgePrimary,
                             ]}
                           >
-                            <Text style={styles.sourceBadgeText}>
-                              {ev.isLumenHealth ? "Lumen Health" : "Google Calendar"}
+                            <Text
+                              style={[
+                                styles.sourceBadgeText,
+                                ev.isHoliday && { color: "#fde68a" },
+                              ]}
+                            >
+                              {ev.isHoliday
+                                ? "Holiday"
+                                : ev.isLumenHealth
+                                ? "Lumen Health"
+                                : "Google Calendar"}
                             </Text>
                           </View>
                         </View>
@@ -1743,204 +1970,390 @@ export default function HealthCalendarScreen() {
         <View style={{ height: 110 }} />
       </ScrollView>
 
-      {/* Add / Edit Task Modal */}
+      {/* Redesigned Bottom-Sheet Task & Schedule Composer Modal */}
       <Modal
         visible={showTaskModal}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setShowTaskModal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {editingTaskId ? "Edit Task & Schedule" : "New Scheduled Task"}
-              </Text>
+        <View style={styles.composerBackdrop}>
+          <Pressable
+            style={{ flex: 1 }}
+            onPress={() => setShowTaskModal(false)}
+            accessibilityLabel="Close task composer"
+          />
+          <View style={styles.composerSheet}>
+            <View style={styles.sheetHandleBar} />
+
+            <View style={styles.composerHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.composerOverline}>
+                  {editingTaskId ? "UPDATE SCHEDULE BLOCK" : "PLANNER COMPOSER"}
+                </Text>
+                <Text style={styles.modalTitle}>
+                  {editingTaskId ? "Edit Scheduled Task" : "New Scheduled Task"}
+                </Text>
+              </View>
               <Pressable onPress={() => setShowTaskModal(false)} style={styles.modalCloseBtn}>
                 <X size={18} color="#94a3b8" />
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 480 }}>
-              <Text style={styles.fieldLabel}>TASK TITLE</Text>
-              <TextInput
-                value={taskTitle}
-                onChangeText={setTaskTitle}
-                placeholder="e.g. Deep work sprint, 30m Zone 2 run..."
-                placeholderTextColor="#64748b"
-                style={styles.textInput}
-              />
-
-              <Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text>
-              <TextInput
-                value={taskNotes}
-                onChangeText={setTaskNotes}
-                placeholder="Details or checklist context..."
-                placeholderTextColor="#64748b"
-                style={[styles.textInput, { minHeight: 54 }]}
-                multiline
-              />
-
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.switchTitle}>Specific Start Time</Text>
-                  <Text style={styles.switchSub}>Turn off for flexible anytime task</Text>
-                </View>
-                <Switch
-                  value={!taskAnytime}
-                  onValueChange={(v) => setTaskAnytime(!v)}
-                  trackColor={{ false: "#334155", true: "#10b981" }}
-                  thumbColor="#ffffff"
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              style={{ maxHeight: 540 }}
+              contentContainerStyle={{ paddingBottom: 10 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* Grouped Title & Notes Card */}
+              <View style={styles.composerInputCard}>
+                <TextInput
+                  value={taskTitle}
+                  onChangeText={setTaskTitle}
+                  placeholder="What do you want to schedule?"
+                  placeholderTextColor="#64748b"
+                  style={styles.composerTitleInput}
+                />
+                <View style={styles.composerDivider} />
+                <TextInput
+                  value={taskNotes}
+                  onChangeText={setTaskNotes}
+                  placeholder="Add notes, workout targets, or checklist context..."
+                  placeholderTextColor="#64748b"
+                  style={styles.composerNotesInput}
+                  multiline
                 />
               </View>
 
-              {!taskAnytime && (
-                <>
-                  <Text style={styles.fieldLabel}>START TIME (24H HH:MM) & DURATION</Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                    <TextInput
-                      value={taskTime}
-                      onChangeText={setTaskTime}
-                      placeholder="09:00"
-                      placeholderTextColor="#64748b"
-                      style={[styles.textInput, { width: 100, textAlign: "center", marginBottom: 0 }]}
-                    />
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                      {QUICK_TIME_PRESETS.map((preset) => (
+              {/* Date Switcher Bar */}
+              <Text style={styles.fieldLabel}>SCHEDULE DATE</Text>
+              <View style={styles.composerDateRow}>
+                <PressableScale
+                  haptic="selection"
+                  onPress={() =>
+                    setTaskDateKey(addDaysToDateKey(taskDateKey || selectedDateKey, -1))
+                  }
+                  style={styles.dateStepBtn}
+                >
+                  <ChevronLeft size={16} color="#e2ece7" />
+                </PressableScale>
+
+                <View style={styles.composerDateCenter}>
+                  <CalendarCheck size={14} color="#10b981" />
+                  <Text style={styles.composerDateText} numberOfLines={1}>
+                    {formatReadableDate(taskDateKey || selectedDateKey)}
+                  </Text>
+                  {(taskDateKey || selectedDateKey) === todayKey ? (
+                    <View style={styles.composerTodayBadge}>
+                      <Text style={styles.composerTodayBadgeText}>TODAY</Text>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        fireHaptic("selection");
+                        setTaskDateKey(todayKey);
+                      }}
+                      style={styles.composerTodayJump}
+                    >
+                      <Text style={styles.composerTodayJumpText}>Jump Today</Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                <PressableScale
+                  haptic="selection"
+                  onPress={() =>
+                    setTaskDateKey(addDaysToDateKey(taskDateKey || selectedDateKey, 1))
+                  }
+                  style={styles.dateStepBtn}
+                >
+                  <ChevronRight size={16} color="#e2ece7" />
+                </PressableScale>
+              </View>
+
+              {/* Timing Mode Segmented Selector */}
+              <Text style={styles.fieldLabel}>TIME & DURATION</Text>
+              <View style={styles.timingCard}>
+                <View style={styles.timingModePillRow}>
+                  <Pressable
+                    onPress={() => {
+                      fireHaptic("selection");
+                      setTaskAnytime(false);
+                    }}
+                    style={[
+                      styles.timingModeBtn,
+                      !taskAnytime && styles.timingModeBtnActive,
+                    ]}
+                  >
+                    <Clock size={13} color={!taskAnytime ? "#06140e" : "#94a3b8"} />
+                    <Text
+                      style={[
+                        styles.timingModeText,
+                        !taskAnytime && styles.timingModeTextActive,
+                      ]}
+                    >
+                      Timed Block
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      fireHaptic("selection");
+                      setTaskAnytime(true);
+                    }}
+                    style={[
+                      styles.timingModeBtn,
+                      taskAnytime && styles.timingModeBtnActive,
+                    ]}
+                  >
+                    <Sparkles size={13} color={taskAnytime ? "#06140e" : "#94a3b8"} />
+                    <Text
+                      style={[
+                        styles.timingModeText,
+                        taskAnytime && styles.timingModeTextActive,
+                      ]}
+                    >
+                      Flexible Anytime
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {!taskAnytime && (
+                  <View style={{ gap: 10, marginTop: 10 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                      <View style={styles.timeInputWrap}>
+                        <TextInput
+                          value={taskTime}
+                          onChangeText={setTaskTime}
+                          placeholder="09:00"
+                          placeholderTextColor="#64748b"
+                          style={styles.timeInputField}
+                          maxLength={5}
+                        />
+                        <Text style={styles.timePreviewSub}>
+                          {formatTime12h(
+                            /^\d{1,2}:\d{2}$/.test(taskTime.trim())
+                              ? taskTime.trim().padStart(5, "0")
+                              : undefined
+                          )}
+                        </Text>
+                      </View>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 6 }}
+                      >
+                        {QUICK_TIME_PRESETS.map((preset) => (
+                          <Pressable
+                            key={preset}
+                            onPress={() => {
+                              fireHaptic("selection");
+                              setTaskTime(preset);
+                            }}
+                            style={[
+                              styles.miniChoiceChip,
+                              taskTime === preset && styles.miniChoiceChipActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.miniChoiceText,
+                                taskTime === preset && styles.miniChoiceTextActive,
+                              ]}
+                            >
+                              {formatTime12h(preset)}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+
+                    <View style={{ flexDirection: "row", gap: 6 }}>
+                      {DURATION_OPTIONS.map((dur) => (
                         <Pressable
-                          key={preset}
-                          onPress={() => setTaskTime(preset)}
+                          key={dur}
+                          onPress={() => {
+                            fireHaptic("selection");
+                            setTaskDuration(dur);
+                          }}
                           style={[
                             styles.miniChoiceChip,
-                            taskTime === preset && styles.miniChoiceChipActive,
+                            { flex: 1, alignItems: "center" },
+                            taskDuration === dur && styles.miniChoiceChipActive,
                           ]}
                         >
                           <Text
                             style={[
                               styles.miniChoiceText,
-                              taskTime === preset && styles.miniChoiceTextActive,
+                              taskDuration === dur && styles.miniChoiceTextActive,
                             ]}
                           >
-                            {preset}
+                            {dur}m
                           </Text>
                         </Pressable>
                       ))}
-                    </ScrollView>
+                    </View>
                   </View>
+                )}
+              </View>
 
-                  <View style={{ flexDirection: "row", gap: 6, marginTop: 10, marginBottom: 12 }}>
-                    {DURATION_OPTIONS.map((dur) => (
-                      <Pressable
-                        key={dur}
-                        onPress={() => setTaskDuration(dur)}
+              {/* Category Icon Tile Grid (3x2) */}
+              <Text style={styles.fieldLabel}>CATEGORY</Text>
+              <View style={styles.composerCategoryGrid}>
+                {(Object.keys(CATEGORY_META) as PlannerTaskCategory[]).map((cat) => {
+                  const meta = CATEGORY_META[cat];
+                  const active = taskCategory === cat;
+                  return (
+                    <Pressable
+                      key={cat}
+                      onPress={() => {
+                        fireHaptic("selection");
+                        setTaskCategory(cat);
+                      }}
+                      style={[
+                        styles.composerCategoryTile,
+                        active && {
+                          backgroundColor: meta.bg,
+                          borderColor: meta.color,
+                        },
+                      ]}
+                    >
+                      {renderCategoryIcon(cat, 15)}
+                      <Text
                         style={[
-                          styles.miniChoiceChip,
-                          { flex: 1, alignItems: "center" },
-                          taskDuration === dur && styles.miniChoiceChipActive,
+                          styles.composerCategoryLabel,
+                          active && { color: "#ffffff", fontWeight: "800" },
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.miniChoiceText,
-                            taskDuration === dur && styles.miniChoiceTextActive,
-                          ]}
-                        >
-                          {dur}m
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </>
-              )}
-
-              <Text style={styles.fieldLabel}>CATEGORY</Text>
-              <View style={styles.chipWrap}>
-                {(Object.keys(CATEGORY_META) as PlannerTaskCategory[]).map((cat) => (
-                  <Pressable
-                    key={cat}
-                    onPress={() => setTaskCategory(cat)}
-                    style={[
-                      styles.miniChoiceChip,
-                      taskCategory === cat && styles.miniChoiceChipActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.miniChoiceText,
-                        taskCategory === cat && styles.miniChoiceTextActive,
-                      ]}
-                    >
-                      {CATEGORY_META[cat].label}
-                    </Text>
-                  </Pressable>
-                ))}
+                        {meta.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
 
+              {/* Colored Priority Selector */}
               <Text style={styles.fieldLabel}>PRIORITY</Text>
-              <View style={{ flexDirection: "row", gap: 8, marginBottom: 14 }}>
-                {(["high", "medium", "low"] as PlannerTaskPriority[]).map((p) => (
-                  <Pressable
-                    key={p}
-                    onPress={() => setTaskPriority(p)}
-                    style={[
-                      styles.miniChoiceChip,
-                      { flex: 1, alignItems: "center" },
-                      taskPriority === p && styles.miniChoiceChipActive,
-                    ]}
-                  >
-                    <Text
+              <View style={styles.composerPriorityRow}>
+                {(["high", "medium", "low"] as PlannerTaskPriority[]).map((p) => {
+                  const active = taskPriority === p;
+                  const pColor = PRIORITY_COLORS[p];
+                  return (
+                    <Pressable
+                      key={p}
+                      onPress={() => {
+                        fireHaptic("selection");
+                        setTaskPriority(p);
+                      }}
                       style={[
-                        styles.miniChoiceText,
-                        taskPriority === p && styles.miniChoiceTextActive,
+                        styles.composerPriorityCard,
+                        active && {
+                          borderColor: pColor,
+                          backgroundColor: "rgba(255, 255, 255, 0.11)",
+                        },
                       ]}
                     >
-                      {p.toUpperCase()}
-                    </Text>
-                  </Pressable>
-                ))}
+                      <View style={[styles.priorityDot, { backgroundColor: pColor }]} />
+                      <Text
+                        style={[
+                          styles.composerPriorityText,
+                          active && { color: "#ffffff", fontWeight: "900" },
+                        ]}
+                      >
+                        {p === "high" ? "High" : p === "medium" ? "Medium" : "Low"}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
 
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.switchTitle}>Sync to Google Calendar</Text>
-                  <Text style={styles.switchSub}>
-                    {tokenValid
-                      ? "Creates & updates event in two-way sync"
-                      : "Queues for Google Calendar sync when connected"}
-                  </Text>
-                </View>
-                <Switch
-                  value={taskSyncToGcal}
-                  onValueChange={setTaskSyncToGcal}
-                  trackColor={{ false: "#334155", true: "#10b981" }}
-                  thumbColor="#ffffff"
-                />
-              </View>
+              {/* Alarms & Google Calendar Integration Card */}
+              <Text style={styles.fieldLabel}>ALERTS & CALENDAR SYNC</Text>
+              <View style={styles.composerIntegrationCard}>
+                {!taskAnytime && (
+                  <View style={[styles.switchRow, { borderTopWidth: 0, paddingVertical: 8 }]}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Bell size={13} color="#f59e0b" />
+                        <Text style={styles.switchTitle}>Ring Lumen Alarm</Text>
+                      </View>
+                      <Text style={styles.switchSub}>
+                        Native chime alarm at {formatTime12h(taskTime)}
+                      </Text>
+                    </View>
+                    <Switch
+                      value={taskAlarmEnabled}
+                      onValueChange={setTaskAlarmEnabled}
+                      trackColor={{ false: "#334155", true: "#f59e0b" }}
+                      thumbColor="#ffffff"
+                    />
+                  </View>
+                )}
 
-              {!taskAnytime && (
-                <View style={styles.switchRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.switchTitle}>Ring Lumen Alarm</Text>
+                <View
+                  style={[
+                    styles.switchRow,
+                    taskAnytime && { borderTopWidth: 0 },
+                    { paddingVertical: 8 },
+                  ]}
+                >
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {calendarEligible ? (
+                        <GoogleIcon size={13} />
+                      ) : (
+                        <Lock size={13} color="#f59e0b" />
+                      )}
+                      <Text style={styles.switchTitle}>Sync to Google Calendar</Text>
+                    </View>
                     <Text style={styles.switchSub}>
-                      Links a native chime alarm at {taskTime}
+                      {!calendarEligible
+                        ? "Sign in with Email OTP or Google to enable two-way Google Calendar sync"
+                        : tokenValid
+                        ? "Creates & updates event in two-way sync"
+                        : "Queued for Google Calendar sync when connected"}
                     </Text>
                   </View>
-                  <Switch
-                    value={taskAlarmEnabled}
-                    onValueChange={setTaskAlarmEnabled}
-                    trackColor={{ false: "#334155", true: "#f59e0b" }}
-                    thumbColor="#ffffff"
-                  />
+                  {calendarEligible ? (
+                    <Switch
+                      value={taskSyncToGcal}
+                      onValueChange={setTaskSyncToGcal}
+                      trackColor={{ false: "#334155", true: "#10b981" }}
+                      thumbColor="#ffffff"
+                    />
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        setShowTaskModal(false);
+                        handleUpgradeToSignIn();
+                      }}
+                      style={styles.composerLockSignInPill}
+                    >
+                      <Text style={styles.composerLockSignInText}>Sign In</Text>
+                    </Pressable>
+                  )}
                 </View>
-              )}
+              </View>
             </ScrollView>
 
-            <PressableScale haptic="light" onPress={handleSaveTask} style={styles.saveModalBtn}>
-              <Check size={16} color="#06140e" strokeWidth={2.8} />
-              <Text style={styles.saveModalBtnText}>
-                {editingTaskId ? "Update Schedule" : "Save to Calendar"}
-              </Text>
-            </PressableScale>
+            <View style={styles.composerFooterRow}>
+              <Pressable
+                onPress={() => setShowTaskModal(false)}
+                style={styles.composerCancelBtn}
+              >
+                <Text style={styles.composerCancelBtnText}>Cancel</Text>
+              </Pressable>
+              <PressableScale
+                haptic="light"
+                onPress={handleSaveTask}
+                style={styles.composerPrimaryBtn}
+              >
+                <Check size={16} color="#06140e" strokeWidth={2.8} />
+                <Text style={styles.saveModalBtnText}>
+                  {editingTaskId ? "Update Schedule" : "Save to Schedule"}
+                </Text>
+              </PressableScale>
+            </View>
           </View>
         </View>
       </Modal>
@@ -2102,6 +2515,49 @@ const styles = StyleSheet.create({
     color: "#a7f3d0",
     fontSize: 12,
     fontWeight: "700",
+  },
+  gcalLockedCard: {
+    backgroundColor: "rgba(245, 158, 11, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.28)",
+    borderRadius: 20,
+    padding: 14,
+    gap: 12,
+  },
+  gcalLockedBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(245, 158, 11, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  gcalLockedTitle: {
+    color: "#fde68a",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  gcalLockedSub: {
+    color: "#cbd5e1",
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 2,
+  },
+  gcalUpgradeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#f59e0b",
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  gcalUpgradeBtnText: {
+    color: "#06140e",
+    fontSize: 13,
+    fontWeight: "900",
   },
   gcalConnectCard: {
     backgroundColor: "rgba(16, 185, 129, 0.10)",
@@ -2450,6 +2906,11 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 14,
   },
+  pushDigestBtnLocked: {
+    backgroundColor: "#1e293b",
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.32)",
+  },
   pushDigestBtnText: {
     color: "#ffffff",
     fontSize: 11,
@@ -2513,6 +2974,10 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(16, 185, 129, 0.12)",
     borderColor: "rgba(16, 185, 129, 0.32)",
   },
+  allDayHolidayCard: {
+    backgroundColor: "rgba(245, 158, 11, 0.12)",
+    borderColor: "rgba(245, 158, 11, 0.36)",
+  },
   allDayHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -2527,6 +2992,9 @@ const styles = StyleSheet.create({
   },
   sourceBadgeHealth: {
     backgroundColor: "rgba(16, 185, 129, 0.22)",
+  },
+  sourceBadgeHoliday: {
+    backgroundColor: "rgba(245, 158, 11, 0.24)",
   },
   sourceBadgeText: {
     color: "#e2ece7",
@@ -2571,6 +3039,10 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.12)",
     borderRadius: 16,
     padding: 12,
+  },
+  gcalHolidayCard: {
+    backgroundColor: "rgba(245, 158, 11, 0.09)",
+    borderColor: "rgba(245, 158, 11, 0.32)",
   },
   timelineAccentBar: {
     width: 4,
@@ -2882,5 +3354,286 @@ const styles = StyleSheet.create({
     color: "#b8d0c6",
     fontSize: 11,
     marginTop: 2,
+  },
+  composerBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(4, 9, 7, 0.76)",
+    justifyContent: "flex-end",
+  },
+  composerSheet: {
+    backgroundColor: "#0e1d17",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: "rgba(16, 185, 129, 0.28)",
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === "ios" ? 28 : 18,
+    maxWidth: 560,
+    width: "100%",
+    alignSelf: "center",
+  },
+  sheetHandleBar: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.22)",
+    alignSelf: "center",
+    marginBottom: 12,
+  },
+  composerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  composerOverline: {
+    color: "#34d399",
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 0.9,
+    marginBottom: 2,
+  },
+  composerInputCard: {
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  composerTitleInput: {
+    color: "#ffffff",
+    fontSize: 16,
+    fontWeight: "700",
+    paddingVertical: 4,
+  },
+  composerDivider: {
+    height: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    marginVertical: 6,
+  },
+  composerNotesInput: {
+    color: "#e2ece7",
+    fontSize: 13,
+    minHeight: 40,
+    textAlignVertical: "top",
+    paddingVertical: 4,
+  },
+  composerDateRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 10,
+  },
+  dateStepBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  composerDateCenter: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "rgba(16, 185, 129, 0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.25)",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    height: 38,
+  },
+  composerDateText: {
+    flex: 1,
+    color: "#ffffff",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  composerTodayBadge: {
+    backgroundColor: "#10b981",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  composerTodayBadgeText: {
+    color: "#06140e",
+    fontSize: 9,
+    fontWeight: "900",
+  },
+  composerTodayJump: {
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  composerTodayJumpText: {
+    color: "#a7f3d0",
+    fontSize: 9,
+    fontWeight: "800",
+  },
+  timingCard: {
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    borderRadius: 16,
+    padding: 10,
+    marginBottom: 10,
+  },
+  timingModePillRow: {
+    flexDirection: "row",
+    gap: 6,
+    backgroundColor: "rgba(0, 0, 0, 0.25)",
+    borderRadius: 12,
+    padding: 3,
+  },
+  timingModeBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  timingModeBtnActive: {
+    backgroundColor: "#10b981",
+  },
+  timingModeText: {
+    color: "#cbd5e1",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  timingModeTextActive: {
+    color: "#06140e",
+    fontWeight: "900",
+  },
+  timeInputWrap: {
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: "center",
+    minWidth: 88,
+  },
+  timeInputField: {
+    color: "#ffffff",
+    fontSize: 14,
+    fontWeight: "900",
+    textAlign: "center",
+    padding: 0,
+  },
+  timePreviewSub: {
+    color: "#34d399",
+    fontSize: 10,
+    fontWeight: "800",
+    marginTop: 1,
+  },
+  composerCategoryGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginBottom: 10,
+  },
+  composerCategoryTile: {
+    width: "31.5%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  composerCategoryLabel: {
+    color: "#cbd5e1",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  composerPriorityRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 10,
+  },
+  composerPriorityCard: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  composerPriorityText: {
+    color: "#cbd5e1",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  composerIntegrationCard: {
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    marginBottom: 6,
+  },
+  composerLockSignInPill: {
+    backgroundColor: "rgba(245, 158, 11, 0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.4)",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  composerLockSignInText: {
+    color: "#fde68a",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  composerFooterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 10,
+  },
+  composerCancelBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+    borderRadius: 16,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  composerCancelBtnText: {
+    color: "#e2ece7",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  composerPrimaryBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#10b981",
+    paddingVertical: 13,
+    borderRadius: 16,
   },
 });

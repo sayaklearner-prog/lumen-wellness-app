@@ -23,6 +23,7 @@ import {
 } from "./db";
 import { getAggregatedMealsForDate } from "./nutritionSync";
 import { nativeStepCounter } from "./nativeStepCounter";
+import { fitnessWatchSensor } from "./fitnessWatchSensor";
 import { sendLocalNotification } from "./notifications";
 
 // ============================================================================
@@ -119,6 +120,20 @@ export async function computeAndSaveDailySnapshot(
 
   let ambientSteps = Number(ambientStepsStr || 0);
   let ambientCals = Number(ambientCalsStr || 0);
+  const isTodaySnapshot = dateStr === formatDateKey();
+
+  // For Today, incorporate live in-memory sensor steps immediately (simultaneous sync with Dashboard)
+  if (isTodaySnapshot && overrides?.steps === undefined) {
+    try {
+      const liveSnap = fitnessWatchSensor.getSnapshot();
+      if (liveSnap.dailySteps > ambientSteps) {
+        ambientSteps = liveSnap.dailySteps;
+      }
+      if (liveSnap.dailyActiveCalories > ambientCals) {
+        ambientCals = liveSnap.dailyActiveCalories;
+      }
+    } catch {}
+  }
 
   // If ambient steps were not cached in KV for this date, query native step counter history
   if (ambientSteps === 0 && !overrides?.steps) {
@@ -133,7 +148,7 @@ export async function computeAndSaveDailySnapshot(
     } catch {}
   }
 
-  // 1. Nutrition Metrics
+  // 1. Nutrition Metrics (aligned with Dashboard dynamicNutritionScore)
   const caloriesConsumed =
     overrides?.caloriesConsumed ??
     meals.reduce((sum: number, m: MealRecord) => sum + (m.calories || 0), 0);
@@ -148,11 +163,13 @@ export async function computeAndSaveDailySnapshot(
     meals.reduce((sum: number, m: MealRecord) => sum + (m.fatGrams || 0), 0);
 
   let nutritionScore = overrides?.nutritionScore ?? 0;
-  if (!nutritionScore && caloriesConsumed > 0) {
-    const calorieRatio = Math.min(1.2, caloriesConsumed / (profile.dailyCalorieTarget || 2100));
-    const proteinRatio = Math.min(1.2, proteinGrams / (profile.dailyProteinTarget || 110));
-    const base = (calorieRatio * 5 + proteinRatio * 5);
-    nutritionScore = Math.min(10, Math.max(1, Math.round(base * 10) / 10));
+  if (overrides?.nutritionScore === undefined && caloriesConsumed > 0) {
+    const calTarget = profile.dailyCalorieTarget || 2100;
+    const ratio = caloriesConsumed / calTarget;
+    if (ratio >= 0.8 && ratio <= 1.15) nutritionScore = 9.5;
+    else if (ratio >= 0.5 && ratio < 0.8) nutritionScore = 7.5;
+    else if (ratio > 1.15) nutritionScore = 6.8;
+    else nutritionScore = 5.2;
   }
 
   // 2. Movement / Activity Metrics (Combines active workouts + ambient sensor steps)
@@ -172,24 +189,24 @@ export async function computeAndSaveDailySnapshot(
 
   let activityScore = 0;
   const targetSteps = profile.dailyStepsTarget || 9000;
-  if (steps > 0 || activeCalories > 0) {
-    const stepRatio = Math.min(1.2, steps / targetSteps);
-    const calRatio = Math.min(1.2, activeCalories / 450);
-    activityScore = Math.min(10, Math.max(1, Math.round((stepRatio * 6 + calRatio * 4) * 10) / 10));
+  if (steps > 0 || activeCalories > 0 || workouts.length > 0) {
+    const stepRatio = Math.min(1.0, steps / targetSteps);
+    const stepPart = stepRatio * 7.5;
+    const workoutPart = Math.min(2.5, (activeCalories / 400) * 2.5);
+    activityScore = Number(Math.min(10.0, Math.max(1.0, stepPart + workoutPart)).toFixed(1));
   }
 
-  // 3. Sleep Metrics
+  // 3. Sleep Metrics (aligned with Dashboard dynamicSleepScore)
   const sleepHours = overrides?.sleepHours ?? (sleep?.durationHours || 0);
   const sleepQuality = overrides?.sleepQuality || (sleep?.quality || "Normal");
   let sleepScore = overrides?.sleepScore ?? 0;
-  if (!sleepScore && sleepHours > 0) {
-    const sleepTarget = profile.dailySleepTargetHours || 8.0;
-    const ratio = Math.min(1.1, sleepHours / sleepTarget);
-    let qualityBonus = 0;
-    if (sleepQuality === "Restorative") qualityBonus = 1.0;
-    else if (sleepQuality === "Deep") qualityBonus = 0.6;
-    else if (sleepQuality === "Restless") qualityBonus = -1.2;
-    sleepScore = Math.min(10, Math.max(1, Math.round((ratio * 8.5 + qualityBonus) * 10) / 10));
+  if (overrides?.sleepScore === undefined && sleepHours > 0) {
+    if (sleepHours >= 7.5 && sleepHours <= 8.5) sleepScore = 9.5;
+    else if (sleepHours >= 7.0) sleepScore = 8.5;
+    else if (sleepHours >= 6.0) sleepScore = 7.2;
+    else if (sleepHours >= 5.0) sleepScore = 5.8;
+    else if (sleepHours >= 4.0) sleepScore = 4.5;
+    else sleepScore = Math.max(1.0, Number((sleepHours * 1.1).toFixed(1)));
   }
 
   // 4. Hydration Metrics
@@ -198,21 +215,22 @@ export async function computeAndSaveDailySnapshot(
     hydrationEntries.reduce((sum: number, e: HydrationEntryRecord) => sum + (e.amountMl || 0), 0);
   const hydrationCups = overrides?.hydrationCups ?? Math.round(hydrationMl / 250);
   let hydrationScore = overrides?.hydrationScore ?? 0;
-  if (!hydrationScore && hydrationMl > 0) {
-    hydrationScore = Math.min(10, Math.max(1, Math.round((hydrationMl / 2000) * 10 * 10) / 10));
+  if (overrides?.hydrationScore === undefined && (hydrationMl > 0 || hydrationCups > 0)) {
+    const cups = hydrationCups > 0 ? hydrationCups : hydrationMl / 250;
+    const ratio = Math.min(1.25, cups / 8);
+    hydrationScore = Number(Math.min(10.0, ratio * 8.5 + (cups >= 8 ? 1.5 : 0)).toFixed(1));
   }
 
   // 5. Screen Time Metrics
-  const screenMinutes = screenTime?.screenMinutes || overrides?.screenMinutes || 0;
-  let screenScore = 0;
-  if (screenMinutes > 0) {
+  const screenMinutes = overrides?.screenMinutes ?? (screenTime?.screenMinutes || 0);
+  let screenScore = overrides?.screenScore ?? 0;
+  if (overrides?.screenScore === undefined && screenMinutes > 0) {
     const limit = screenTime?.limitMinutes || 180;
-    if (screenMinutes <= limit) {
-      screenScore = Math.min(10, Math.max(6, Math.round((10 - (screenMinutes / limit) * 3) * 10) / 10));
-    } else {
-      const overRatio = (screenMinutes - limit) / limit;
-      screenScore = Math.max(2, Math.round((6 - overRatio * 4) * 10) / 10);
-    }
+    const ratio = screenMinutes / limit;
+    if (ratio <= 0.7) screenScore = 9.5;
+    else if (ratio <= 0.9) screenScore = 8.5;
+    else if (ratio <= 1.05) screenScore = 7.2;
+    else screenScore = Math.max(1.0, Number((6.0 - (ratio - 1.05) * 8).toFixed(1)));
   }
 
   // Composite Health Score
@@ -220,7 +238,7 @@ export async function computeAndSaveDailySnapshot(
     { score: nutritionScore, active: caloriesConsumed > 0 },
     { score: activityScore, active: steps > 0 || activeCalories > 0 },
     { score: sleepScore, active: sleepHours > 0 },
-    { score: hydrationScore, active: hydrationMl > 0 },
+    { score: hydrationScore, active: hydrationMl > 0 || hydrationCups > 0 },
     { score: screenScore, active: screenMinutes > 0 },
   ].filter(p => p.active);
 

@@ -362,10 +362,16 @@ export default function WelcomeScreen() {
   const handleGuestBypass = async () => {
     triggerHaptic();
     await storage.setItem("lumen_auth_token", "authenticated");
+    await storage.setItem("lumen_auth_provider", "guest");
     await storage.removeItem("lumen_in_onboarding");
+    await storage.removeItem("lumen_verified_email");
+    await storage.removeItem("lumen_google_user");
     if (Platform.OS === "web" && typeof localStorage !== "undefined") {
       localStorage.setItem("lumen_authenticated", "true");
+      localStorage.setItem("lumen_auth_provider", "guest");
       localStorage.removeItem("lumen_in_onboarding");
+      localStorage.removeItem("lumen_verified_email");
+      localStorage.removeItem("lumen_google_user");
     }
     qc.invalidateQueries({ queryKey: getGetMyProfileQueryKey() });
     router.replace("/(tabs)");

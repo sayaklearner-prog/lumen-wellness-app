@@ -277,10 +277,12 @@ class AuthService {
   public async saveVerifiedEmailSession(email: string, _token: string): Promise<void> {
     await storage.setItem("lumen_verified_email", email);
     await storage.setItem("lumen_auth_token", "authenticated");
+    await storage.setItem("lumen_auth_provider", "email_otp");
 
     if (Platform.OS === "web" && typeof localStorage !== "undefined") {
       localStorage.setItem("lumen_verified_email", email);
       localStorage.setItem("lumen_authenticated", "true");
+      localStorage.setItem("lumen_auth_provider", "email_otp");
     }
   }
 
