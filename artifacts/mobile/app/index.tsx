@@ -3,7 +3,12 @@ import { View, ActivityIndicator, Text, Image, StyleSheet, Platform } from "reac
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 import { storage } from "@/services/storage";
-import { parseGoogleAuthRedirect, saveGoogleUserSession } from "@/services/googleAuth";
+import {
+  isCalendarOAuthUrl,
+  parseGoogleAuthRedirect,
+  parseGoogleCalendarRedirect,
+  saveGoogleUserSession,
+} from "@/services/googleAuth";
 
 /**
  * Root Entry Point (app/index.tsx)
@@ -22,6 +27,16 @@ export default function RootIndex() {
     const handleNativeOAuthEvent = async (e: any) => {
       const url = e?.detail;
       if (url && (url.includes("access_token") || url.includes("id_token"))) {
+        if (isCalendarOAuthUrl(url)) {
+          const calConn = await parseGoogleCalendarRedirect(url);
+          if (calConn && isMounted) {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
+            }
+            router.replace("/(tabs)/calendar" as any);
+          }
+          return;
+        }
         const user = await parseGoogleAuthRedirect(url);
         if (user && isMounted) {
           await saveGoogleUserSession(user, true);
@@ -40,19 +55,32 @@ export default function RootIndex() {
         if (Platform.OS === "web" && typeof window !== "undefined") {
           const hash = window.location.hash || "";
           const search = window.location.search || "";
+          const rawCallback = hash || search;
           if (
             hash.includes("access_token") ||
             hash.includes("id_token") ||
             search.includes("access_token")
           ) {
-            const googleUser = await parseGoogleAuthRedirect(hash || search);
-            if (googleUser && isMounted) {
-              await saveGoogleUserSession(googleUser, true);
+            if (isCalendarOAuthUrl(rawCallback)) {
+              const calConn = await parseGoogleCalendarRedirect(rawCallback);
               if (window.history && window.history.replaceState) {
                 window.history.replaceState({}, document.title, window.location.pathname);
               }
-              router.replace("/(auth)/onboarding");
-              return;
+              if (calConn && isMounted) {
+                window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
+                router.replace("/(tabs)/calendar" as any);
+                return;
+              }
+            } else {
+              const googleUser = await parseGoogleAuthRedirect(rawCallback);
+              if (googleUser && isMounted) {
+                await saveGoogleUserSession(googleUser, true);
+                if (window.history && window.history.replaceState) {
+                  window.history.replaceState({}, document.title, window.location.pathname);
+                }
+                router.replace("/(auth)/onboarding");
+                return;
+              }
             }
           }
         } else {
@@ -61,11 +89,19 @@ export default function RootIndex() {
             initialUrl &&
             (initialUrl.includes("access_token") || initialUrl.includes("id_token"))
           ) {
-            const googleUser = await parseGoogleAuthRedirect(initialUrl);
-            if (googleUser && isMounted) {
-              await saveGoogleUserSession(googleUser, true);
-              router.replace("/(auth)/onboarding");
-              return;
+            if (isCalendarOAuthUrl(initialUrl)) {
+              const calConn = await parseGoogleCalendarRedirect(initialUrl);
+              if (calConn && isMounted) {
+                router.replace("/(tabs)/calendar" as any);
+                return;
+              }
+            } else {
+              const googleUser = await parseGoogleAuthRedirect(initialUrl);
+              if (googleUser && isMounted) {
+                await saveGoogleUserSession(googleUser, true);
+                router.replace("/(auth)/onboarding");
+                return;
+              }
             }
           }
         }

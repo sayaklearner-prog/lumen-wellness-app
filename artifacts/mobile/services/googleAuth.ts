@@ -19,6 +19,22 @@ export const GOOGLE_CLIENT_ID = "949098534684-o0kfrlmr8coj9jjcc7m17rkgu5lkach5.a
 // Hosted Auth Bridge URL on verified Firebase project
 export const OAUTH_HOSTED_REDIRECT_URI = "https://lumen-os-4e785.web.app/auth-callback.html";
 
+export const CALENDAR_OAUTH_STATE = "calendar_connect";
+export const GOOGLE_CALENDAR_SCOPE = "openid email https://www.googleapis.com/auth/calendar";
+
+export interface GoogleCalendarConnection {
+  accessToken: string;
+  expiresAt: number; // Epoch milliseconds
+  connectedEmail: string;
+  connectedName?: string;
+  healthCalendarId?: string;
+  autoSyncDigest: boolean;
+  connectedAt: string;
+  lastSyncAt?: string;
+}
+
+const GCAL_CONNECTION_STORAGE_KEY = "lumen_gcal_connection_v1";
+
 /**
  * Returns the configured redirect URI based on current runtime
  */
@@ -49,6 +65,157 @@ export function buildGoogleOAuthUrl(customRedirectUri?: string): string {
     prompt: "select_account",
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+/**
+ * Checks whether an OAuth redirect URL/hash belongs to Google Calendar linking
+ * (as opposed to full app sign-in/sign-up).
+ */
+export function isCalendarOAuthUrl(urlOrHash: string): boolean {
+  if (!urlOrHash) return false;
+  try {
+    let hashOrQuery = urlOrHash;
+    if (urlOrHash.includes("#")) {
+      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("#") + 1);
+    } else if (urlOrHash.includes("?")) {
+      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("?") + 1);
+    }
+    const params = new URLSearchParams(hashOrQuery);
+    return params.get("state") === CALENDAR_OAUTH_STATE;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds an isolated Google OAuth 2.0 URL requesting Google Calendar read/write access
+ * without overwriting the active Lumen login session (works for Email OTP & Guest users).
+ */
+export function buildGoogleCalendarOAuthUrl(
+  loginHint?: string,
+  customRedirectUri?: string
+): string {
+  const redirectUri = customRedirectUri || getGoogleRedirectUri();
+  const params = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: redirectUri,
+    response_type: "token",
+    scope: GOOGLE_CALENDAR_SCOPE,
+    state: CALENDAR_OAUTH_STATE,
+    include_granted_scopes: "true",
+    prompt: loginHint ? "consent" : "consent select_account",
+  });
+  if (loginHint && loginHint.includes("@")) {
+    params.set("login_hint", loginHint.trim());
+  }
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+/**
+ * Parses a Calendar OAuth callback (#access_token=...&state=calendar_connect&expires_in=3600)
+ * and builds a persisted GoogleCalendarConnection without touching auth login state.
+ */
+export async function parseGoogleCalendarRedirect(
+  urlOrHash: string
+): Promise<GoogleCalendarConnection | null> {
+  try {
+    if (!isCalendarOAuthUrl(urlOrHash)) return null;
+
+    let hashOrQuery = urlOrHash;
+    if (urlOrHash.includes("#")) {
+      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("#") + 1);
+    } else if (urlOrHash.includes("?")) {
+      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("?") + 1);
+    }
+
+    const params = new URLSearchParams(hashOrQuery);
+    const accessToken = params.get("access_token");
+    if (!accessToken) return null;
+
+    const expiresInSec = Math.max(300, parseInt(params.get("expires_in") || "3599", 10) || 3599);
+    const expiresAt = Date.now() + (expiresInSec - 60) * 1000;
+
+    const existing = await getCalendarConnection();
+    const profile = await fetchGoogleProfile(accessToken);
+    const storedGoogle = await getStoredGoogleUser();
+
+    const connectedEmail = (
+      profile?.email ||
+      existing?.connectedEmail ||
+      storedGoogle?.email ||
+      "Google Calendar"
+    ).toLowerCase();
+
+    const connection: GoogleCalendarConnection = {
+      accessToken,
+      expiresAt,
+      connectedEmail,
+      connectedName: profile?.name || existing?.connectedName || storedGoogle?.name,
+      healthCalendarId:
+        existing && existing.connectedEmail === connectedEmail
+          ? existing.healthCalendarId
+          : undefined,
+      autoSyncDigest: existing?.autoSyncDigest ?? true,
+      connectedAt: existing?.connectedAt || new Date().toISOString(),
+      lastSyncAt: existing?.lastSyncAt,
+    };
+
+    await saveCalendarConnection(connection);
+    return connection;
+  } catch (err) {
+    console.warn("parseGoogleCalendarRedirect error:", err);
+    return null;
+  }
+}
+
+export async function saveCalendarConnection(conn: GoogleCalendarConnection): Promise<void> {
+  const raw = JSON.stringify(conn);
+  try {
+    await storage.setItem(GCAL_CONNECTION_STORAGE_KEY, raw);
+  } catch {}
+  try {
+    await setKV(GCAL_CONNECTION_STORAGE_KEY, raw);
+  } catch {}
+  if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(GCAL_CONNECTION_STORAGE_KEY, raw);
+    } catch {}
+  }
+}
+
+export async function getCalendarConnection(): Promise<GoogleCalendarConnection | null> {
+  try {
+    const raw = await storage.getItem(GCAL_CONNECTION_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+
+    const kvRaw = await getKV(GCAL_CONNECTION_STORAGE_KEY);
+    if (kvRaw) return JSON.parse(kvRaw);
+
+    if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+      const webRaw = localStorage.getItem(GCAL_CONNECTION_STORAGE_KEY);
+      if (webRaw) return JSON.parse(webRaw);
+    }
+  } catch {}
+  return null;
+}
+
+export async function disconnectGoogleCalendar(): Promise<void> {
+  try {
+    await storage.removeItem(GCAL_CONNECTION_STORAGE_KEY);
+  } catch {}
+  try {
+    await setKV(GCAL_CONNECTION_STORAGE_KEY, "");
+  } catch {}
+  if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+    try {
+      localStorage.removeItem(GCAL_CONNECTION_STORAGE_KEY);
+    } catch {}
+  }
+}
+
+export function isCalendarTokenValid(conn: GoogleCalendarConnection | null): boolean {
+  if (!conn || !conn.accessToken) return false;
+  return Date.now() < conn.expiresAt;
 }
 
 /**

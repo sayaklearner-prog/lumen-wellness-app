@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, Easing, Platform, StyleSheet, View, Text, Image } from "react-native";
+import { Animated, Easing, Linking, Platform, StyleSheet, View, Text, Image } from "react-native";
 import { Slot, useRouter, useSegments } from "expo-router";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useGetMyProfile, getGetMyProfileQueryKey, setBaseUrl } from "@workspace/api-client-react";
 import { storage } from "@/services/storage";
+import { isCalendarOAuthUrl, parseGoogleCalendarRedirect } from "@/services/googleAuth";
 import "@/services/backNavigation";
 
 const IS_WEB = Platform.OS === "web";
@@ -386,6 +387,50 @@ function AuthGate() {
     }
     verifyAuth();
   }, []);
+
+  // Global listener for standalone Google Calendar OAuth callbacks (preserves OTP/Guest auth)
+  useEffect(() => {
+    let mounted = true;
+
+    const handleCalendarCallbackUrl = async (urlOrHash?: string | null) => {
+      if (!urlOrHash || !isCalendarOAuthUrl(urlOrHash)) return;
+      const calConn = await parseGoogleCalendarRedirect(urlOrHash);
+      if (!calConn || !mounted) return;
+      if (IS_WEB && typeof window !== "undefined") {
+        try {
+          if (window.history?.replaceState && (window.location.hash || "").includes("access_token")) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+          window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
+        } catch {}
+      }
+      router.replace("/(tabs)/calendar" as any);
+    };
+
+    const handleNativeRedirect = (e: any) => {
+      handleCalendarCallbackUrl(e?.detail);
+    };
+
+    if (IS_WEB && typeof window !== "undefined") {
+      const rawCallback = window.location.hash || window.location.search || "";
+      if (isCalendarOAuthUrl(rawCallback)) {
+        handleCalendarCallbackUrl(rawCallback);
+      }
+      window.addEventListener("googleOAuthRedirect", handleNativeRedirect);
+    }
+
+    const linkSub = Linking.addEventListener("url", (event) => {
+      handleCalendarCallbackUrl(event.url);
+    });
+
+    return () => {
+      mounted = false;
+      linkSub.remove();
+      if (IS_WEB && typeof window !== "undefined") {
+        window.removeEventListener("googleOAuthRedirect", handleNativeRedirect);
+      }
+    };
+  }, [router]);
 
   useEffect(() => {
     async function evaluateNavigation() {

@@ -200,6 +200,60 @@ export interface OfflineLog {
   queuedAt: string;
 }
 
+export type PlannerTaskCategory =
+  | "work"
+  | "fitness"
+  | "nutrition"
+  | "mindfulness"
+  | "health"
+  | "personal";
+
+export type PlannerTaskPriority = "high" | "medium" | "low";
+
+export type PlannerTaskSyncStatus =
+  | "local"
+  | "synced"
+  | "pending_push"
+  | "pending_delete";
+
+export interface PlannerTaskRecord {
+  id: string;
+  title: string;
+  notes?: string;
+  scheduledDate: string; // "YYYY-MM-DD"
+  startTime?: string; // "HH:mm"
+  durationMinutes: number;
+  category: PlannerTaskCategory;
+  priority: PlannerTaskPriority;
+  completed: boolean;
+  alarmEnabled: boolean;
+  alarmId?: string;
+  syncToGcal: boolean;
+  gcalEventId?: string;
+  gcalCalendarId?: string;
+  syncStatus: PlannerTaskSyncStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CachedGcalEventRecord {
+  id: string;
+  calendarId: string;
+  calendarName: string;
+  isLumenHealth: boolean;
+  isLumenDigest: boolean;
+  lumenTaskId?: string;
+  summary: string;
+  description?: string;
+  location?: string;
+  dateKey: string; // "YYYY-MM-DD"
+  startIso: string;
+  endIso: string;
+  isAllDay: boolean;
+  htmlLink?: string;
+  updatedAt: string;
+}
+
 // In-memory web fallback store that mirrors SQLite schema and persists to localStorage
 const WEB_STORAGE_KEY = "lumen_master_sql_store";
 
@@ -412,6 +466,44 @@ export async function getDb() {
         updated_at TEXT DEFAULT CURRENT_TIMESTAMP
       );
 
+      CREATE TABLE IF NOT EXISTS planner_tasks (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        notes TEXT,
+        scheduled_date TEXT NOT NULL,
+        start_time TEXT,
+        duration_minutes INTEGER DEFAULT 30,
+        category TEXT DEFAULT 'personal',
+        priority TEXT DEFAULT 'medium',
+        completed INTEGER DEFAULT 0,
+        alarm_enabled INTEGER DEFAULT 0,
+        alarm_id TEXT,
+        sync_to_gcal INTEGER DEFAULT 0,
+        gcal_event_id TEXT,
+        gcal_calendar_id TEXT,
+        sync_status TEXT DEFAULT 'local',
+        created_at TEXT,
+        updated_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS gcal_cached_events (
+        id TEXT PRIMARY KEY,
+        calendar_id TEXT NOT NULL,
+        calendar_name TEXT,
+        is_lumen_health INTEGER DEFAULT 0,
+        is_lumen_digest INTEGER DEFAULT 0,
+        lumen_task_id TEXT,
+        summary TEXT NOT NULL,
+        description TEXT,
+        location TEXT,
+        date_key TEXT NOT NULL,
+        start_iso TEXT,
+        end_iso TEXT,
+        is_all_day INTEGER DEFAULT 0,
+        html_link TEXT,
+        updated_at TEXT
+      );
+
       -- High-Performance Secondary B-Tree Indexes
       CREATE INDEX IF NOT EXISTS idx_meals_logged_at ON meals(logged_at);
       CREATE INDEX IF NOT EXISTS idx_workouts_logged_at ON workouts(logged_at);
@@ -424,6 +516,8 @@ export async function getDb() {
       CREATE INDEX IF NOT EXISTS idx_coach_conv_time ON coach_messages(conversation_id, timestamp);
       CREATE INDEX IF NOT EXISTS idx_coach_memories_created ON coach_memories(created_at);
       CREATE INDEX IF NOT EXISTS idx_offline_queued ON offline_logs(queued_at);
+      CREATE INDEX IF NOT EXISTS idx_planner_tasks_date ON planner_tasks(scheduled_date, start_time);
+      CREATE INDEX IF NOT EXISTS idx_gcal_events_date ON gcal_cached_events(date_key, start_iso);
 
       DELETE FROM workouts WHERE id = 'w-001' OR (duration_minutes <= 1 AND calories_burned <= 12);
     `);
@@ -1893,4 +1987,356 @@ function mapDbRowToDailyRecord(r: any): DailyHealthRecord {
     aiInsightsJson: r.ai_insights_json || undefined,
     updatedAt: r.updated_at || new Date().toISOString(),
   };
+}
+
+// ============================================================================
+// 13. HEALTH CALENDAR & DAILY TASK PLANNER ENGINE
+// ============================================================================
+
+function mapDbRowToPlannerTask(r: any): PlannerTaskRecord {
+  return {
+    id: r.id,
+    title: r.title,
+    notes: r.notes || undefined,
+    scheduledDate: r.scheduled_date,
+    startTime: r.start_time || undefined,
+    durationMinutes: Number(r.duration_minutes || 30),
+    category: (r.category || "personal") as PlannerTaskCategory,
+    priority: (r.priority || "medium") as PlannerTaskPriority,
+    completed: Boolean(r.completed),
+    alarmEnabled: Boolean(r.alarm_enabled),
+    alarmId: r.alarm_id || undefined,
+    syncToGcal: Boolean(r.sync_to_gcal),
+    gcalEventId: r.gcal_event_id || undefined,
+    gcalCalendarId: r.gcal_calendar_id || undefined,
+    syncStatus: (r.sync_status || "local") as PlannerTaskSyncStatus,
+    createdAt: r.created_at || new Date().toISOString(),
+    updatedAt: r.updated_at || new Date().toISOString(),
+  };
+}
+
+function mapDbRowToCachedGcalEvent(r: any): CachedGcalEventRecord {
+  return {
+    id: r.id,
+    calendarId: r.calendar_id,
+    calendarName: r.calendar_name || "Google Calendar",
+    isLumenHealth: Boolean(r.is_lumen_health),
+    isLumenDigest: Boolean(r.is_lumen_digest),
+    lumenTaskId: r.lumen_task_id || undefined,
+    summary: r.summary,
+    description: r.description || undefined,
+    location: r.location || undefined,
+    dateKey: r.date_key,
+    startIso: r.start_iso || "",
+    endIso: r.end_iso || "",
+    isAllDay: Boolean(r.is_all_day),
+    htmlLink: r.html_link || undefined,
+    updatedAt: r.updated_at || new Date().toISOString(),
+  };
+}
+
+function sortPlannerTasks(list: PlannerTaskRecord[]): PlannerTaskRecord[] {
+  return [...list].sort((a, b) => {
+    if (a.scheduledDate !== b.scheduledDate) {
+      return a.scheduledDate.localeCompare(b.scheduledDate);
+    }
+    const ta = a.startTime || "99:99";
+    const tb = b.startTime || "99:99";
+    if (ta !== tb) return ta.localeCompare(tb);
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+}
+
+export async function getPlannerTasksForDate(dateKey: string): Promise<PlannerTaskRecord[]> {
+  if (Platform.OS === "web") {
+    const store = getWebStore();
+    const list: PlannerTaskRecord[] = Array.isArray(store.planner_tasks) ? store.planner_tasks : [];
+    return sortPlannerTasks(
+      list.filter((t) => t.scheduledDate === dateKey && t.syncStatus !== "pending_delete")
+    );
+  }
+
+  const db = await getDb();
+  if (!db) return [];
+
+  try {
+    const rows: any[] = await db.getAllAsync(
+      `SELECT * FROM planner_tasks WHERE scheduled_date = ? AND sync_status != 'pending_delete' ORDER BY COALESCE(start_time, '99:99') ASC, created_at ASC`,
+      dateKey
+    );
+    return rows.map(mapDbRowToPlannerTask);
+  } catch (err) {
+    console.warn("getPlannerTasksForDate error:", err);
+    return [];
+  }
+}
+
+export async function getPlannerTasksForRange(
+  startDateKey: string,
+  endDateKey: string,
+  includePendingDelete: boolean = false
+): Promise<PlannerTaskRecord[]> {
+  if (Platform.OS === "web") {
+    const store = getWebStore();
+    const list: PlannerTaskRecord[] = Array.isArray(store.planner_tasks) ? store.planner_tasks : [];
+    return sortPlannerTasks(
+      list.filter(
+        (t) =>
+          t.scheduledDate >= startDateKey &&
+          t.scheduledDate <= endDateKey &&
+          (includePendingDelete || t.syncStatus !== "pending_delete")
+      )
+    );
+  }
+
+  const db = await getDb();
+  if (!db) return [];
+
+  try {
+    const query = includePendingDelete
+      ? `SELECT * FROM planner_tasks WHERE scheduled_date >= ? AND scheduled_date <= ? ORDER BY scheduled_date ASC, COALESCE(start_time, '99:99') ASC`
+      : `SELECT * FROM planner_tasks WHERE scheduled_date >= ? AND scheduled_date <= ? AND sync_status != 'pending_delete' ORDER BY scheduled_date ASC, COALESCE(start_time, '99:99') ASC`;
+    const rows: any[] = await db.getAllAsync(query, startDateKey, endDateKey);
+    return rows.map(mapDbRowToPlannerTask);
+  } catch (err) {
+    console.warn("getPlannerTasksForRange error:", err);
+    return [];
+  }
+}
+
+export async function getPendingSyncPlannerTasks(): Promise<PlannerTaskRecord[]> {
+  if (Platform.OS === "web") {
+    const store = getWebStore();
+    const list: PlannerTaskRecord[] = Array.isArray(store.planner_tasks) ? store.planner_tasks : [];
+    return list.filter(
+      (t) => t.syncStatus === "pending_push" || t.syncStatus === "pending_delete"
+    );
+  }
+
+  const db = await getDb();
+  if (!db) return [];
+
+  try {
+    const rows: any[] = await db.getAllAsync(
+      `SELECT * FROM planner_tasks WHERE sync_status IN ('pending_push', 'pending_delete') ORDER BY updated_at ASC`
+    );
+    return rows.map(mapDbRowToPlannerTask);
+  } catch (err) {
+    console.warn("getPendingSyncPlannerTasks error:", err);
+    return [];
+  }
+}
+
+export async function savePlannerTask(task: PlannerTaskRecord): Promise<void> {
+  const store = getWebStore();
+  const list: PlannerTaskRecord[] = Array.isArray(store.planner_tasks) ? store.planner_tasks : [];
+  store.planner_tasks = sortPlannerTasks([task, ...list.filter((t) => t.id !== task.id)]);
+  saveWebStore(store);
+
+  const db = await getDb();
+  if (!db) return;
+
+  try {
+    await db.runAsync(
+      `INSERT INTO planner_tasks (
+        id, title, notes, scheduled_date, start_time, duration_minutes,
+        category, priority, completed, alarm_enabled, alarm_id,
+        sync_to_gcal, gcal_event_id, gcal_calendar_id, sync_status,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        notes = excluded.notes,
+        scheduled_date = excluded.scheduled_date,
+        start_time = excluded.start_time,
+        duration_minutes = excluded.duration_minutes,
+        category = excluded.category,
+        priority = excluded.priority,
+        completed = excluded.completed,
+        alarm_enabled = excluded.alarm_enabled,
+        alarm_id = excluded.alarm_id,
+        sync_to_gcal = excluded.sync_to_gcal,
+        gcal_event_id = excluded.gcal_event_id,
+        gcal_calendar_id = excluded.gcal_calendar_id,
+        sync_status = excluded.sync_status,
+        updated_at = excluded.updated_at`,
+      task.id,
+      task.title,
+      task.notes || null,
+      task.scheduledDate,
+      task.startTime || null,
+      task.durationMinutes || 30,
+      task.category,
+      task.priority,
+      task.completed ? 1 : 0,
+      task.alarmEnabled ? 1 : 0,
+      task.alarmId || null,
+      task.syncToGcal ? 1 : 0,
+      task.gcalEventId || null,
+      task.gcalCalendarId || null,
+      task.syncStatus,
+      task.createdAt,
+      task.updatedAt
+    );
+  } catch (err) {
+    console.warn("savePlannerTask error:", err);
+  }
+}
+
+export async function deletePlannerTask(id: string): Promise<void> {
+  const store = getWebStore();
+  if (Array.isArray(store.planner_tasks)) {
+    store.planner_tasks = store.planner_tasks.filter((t: PlannerTaskRecord) => t.id !== id);
+    saveWebStore(store);
+  }
+
+  const db = await getDb();
+  if (!db) return;
+
+  try {
+    await db.runAsync(`DELETE FROM planner_tasks WHERE id = ?`, id);
+  } catch (err) {
+    console.warn("deletePlannerTask error:", err);
+  }
+}
+
+export async function getCachedGcalEventsForDate(
+  dateKey: string
+): Promise<CachedGcalEventRecord[]> {
+  if (Platform.OS === "web") {
+    const store = getWebStore();
+    const list: CachedGcalEventRecord[] = Array.isArray(store.gcal_cached_events)
+      ? store.gcal_cached_events
+      : [];
+    return list
+      .filter((e) => e.dateKey === dateKey)
+      .sort((a, b) => a.startIso.localeCompare(b.startIso));
+  }
+
+  const db = await getDb();
+  if (!db) return [];
+
+  try {
+    const rows: any[] = await db.getAllAsync(
+      `SELECT * FROM gcal_cached_events WHERE date_key = ? ORDER BY is_all_day DESC, start_iso ASC`,
+      dateKey
+    );
+    return rows.map(mapDbRowToCachedGcalEvent);
+  } catch (err) {
+    console.warn("getCachedGcalEventsForDate error:", err);
+    return [];
+  }
+}
+
+export async function getCachedGcalEventsForRange(
+  startDateKey: string,
+  endDateKey: string
+): Promise<CachedGcalEventRecord[]> {
+  if (Platform.OS === "web") {
+    const store = getWebStore();
+    const list: CachedGcalEventRecord[] = Array.isArray(store.gcal_cached_events)
+      ? store.gcal_cached_events
+      : [];
+    return list
+      .filter((e) => e.dateKey >= startDateKey && e.dateKey <= endDateKey)
+      .sort((a, b) => a.startIso.localeCompare(b.startIso));
+  }
+
+  const db = await getDb();
+  if (!db) return [];
+
+  try {
+    const rows: any[] = await db.getAllAsync(
+      `SELECT * FROM gcal_cached_events WHERE date_key >= ? AND date_key <= ? ORDER BY date_key ASC, is_all_day DESC, start_iso ASC`,
+      startDateKey,
+      endDateKey
+    );
+    return rows.map(mapDbRowToCachedGcalEvent);
+  } catch (err) {
+    console.warn("getCachedGcalEventsForRange error:", err);
+    return [];
+  }
+}
+
+export async function replaceCachedGcalEventsForRange(
+  startDateKey: string,
+  endDateKey: string,
+  events: CachedGcalEventRecord[]
+): Promise<void> {
+  const store = getWebStore();
+  const existing: CachedGcalEventRecord[] = Array.isArray(store.gcal_cached_events)
+    ? store.gcal_cached_events
+    : [];
+  const outsideRange = existing.filter(
+    (e) => e.dateKey < startDateKey || e.dateKey > endDateKey
+  );
+  store.gcal_cached_events = [...outsideRange, ...events];
+  saveWebStore(store);
+
+  const db = await getDb();
+  if (!db) return;
+
+  try {
+    await db.runAsync(
+      `DELETE FROM gcal_cached_events WHERE date_key >= ? AND date_key <= ?`,
+      startDateKey,
+      endDateKey
+    );
+    for (const ev of events) {
+      await db.runAsync(
+        `INSERT INTO gcal_cached_events (
+          id, calendar_id, calendar_name, is_lumen_health, is_lumen_digest,
+          lumen_task_id, summary, description, location, date_key,
+          start_iso, end_iso, is_all_day, html_link, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          calendar_id = excluded.calendar_id,
+          calendar_name = excluded.calendar_name,
+          is_lumen_health = excluded.is_lumen_health,
+          is_lumen_digest = excluded.is_lumen_digest,
+          lumen_task_id = excluded.lumen_task_id,
+          summary = excluded.summary,
+          description = excluded.description,
+          location = excluded.location,
+          date_key = excluded.date_key,
+          start_iso = excluded.start_iso,
+          end_iso = excluded.end_iso,
+          is_all_day = excluded.is_all_day,
+          html_link = excluded.html_link,
+          updated_at = excluded.updated_at`,
+        ev.id,
+        ev.calendarId,
+        ev.calendarName,
+        ev.isLumenHealth ? 1 : 0,
+        ev.isLumenDigest ? 1 : 0,
+        ev.lumenTaskId || null,
+        ev.summary,
+        ev.description || null,
+        ev.location || null,
+        ev.dateKey,
+        ev.startIso,
+        ev.endIso,
+        ev.isAllDay ? 1 : 0,
+        ev.htmlLink || null,
+        ev.updatedAt
+      );
+    }
+  } catch (err) {
+    console.warn("replaceCachedGcalEventsForRange error:", err);
+  }
+}
+
+export async function clearCachedGcalEvents(): Promise<void> {
+  const store = getWebStore();
+  store.gcal_cached_events = [];
+  saveWebStore(store);
+
+  const db = await getDb();
+  if (!db) return;
+
+  try {
+    await db.runAsync(`DELETE FROM gcal_cached_events`);
+  } catch (err) {
+    console.warn("clearCachedGcalEvents error:", err);
+  }
 }
