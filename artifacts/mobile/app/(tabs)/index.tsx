@@ -138,6 +138,8 @@ import {
   HydrationModal,
 } from "@/components/modals";
 import { registerBackHandler, recordTabVisit } from "@/services/backNavigation";
+import { AnimatedProgressCircle } from "@/components/HealthRings";
+import { useIsFocused } from "@react-navigation/native";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -166,13 +168,19 @@ const triggerHaptic = (style?: string) => {
 };
 
 // Circular Score Ring matching the reference mockup
-function CircularScoreRing({ score, maxScore = 10 }: { score: number; maxScore?: number }) {
+function CircularScoreRing({
+  score,
+  maxScore = 10,
+  replayKey,
+}: {
+  score: number;
+  maxScore?: number;
+  replayKey?: string | number | boolean;
+}) {
   const size = 96;
   const strokeWidth = 8;
   const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
   const percentage = Math.min(100, Math.max(0, (score / maxScore) * 100));
-  const strokeDashoffset = circumference - (percentage / 100) * circumference;
 
   return (
     <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
@@ -193,17 +201,16 @@ function CircularScoreRing({ score, maxScore = 10 }: { score: number; maxScore?:
           fill="transparent"
         />
         {/* Fill */}
-        <Circle
+        <AnimatedProgressCircle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           stroke="url(#scoreGrad)"
           strokeWidth={strokeWidth}
-          strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
-          strokeLinecap="round"
-          fill="transparent"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          percentage={percentage}
+          delay={60}
+          duration={720}
+          replayKey={replayKey}
         />
       </Svg>
       <View style={{ alignItems: "center", justifyContent: "center" }}>
@@ -306,6 +313,7 @@ function Trend7DayChart({
 export default function DashboardScreen() {
   const router = useRouter();
   const qc = useQueryClient();
+  const isFocused = useIsFocused();
   const { openLeftMenu } = useSlideMenu();
   const { openControlCenter } = useControlCenter();
 
@@ -654,10 +662,22 @@ export default function DashboardScreen() {
 
   // Live continuous steps & active calories (from phone accelerometer pedometer or wearable)
   const [liveSensorMetrics, setLiveSensorMetrics] = useState(() => fitnessWatchSensor.getSnapshot());
+  const lastSnapshotSigRef = useRef("");
 
   useEffect(() => {
     const unsub = fitnessWatchSensor.subscribe((snap) => {
-      setLiveSensorMetrics(snap);
+      setLiveSensorMetrics((prev) => {
+        if (
+          prev.dailySteps === snap.dailySteps &&
+          prev.dailyActiveCalories === snap.dailyActiveCalories &&
+          prev.isActive === snap.isActive &&
+          prev.isWearableSourceActive === snap.isWearableSourceActive &&
+          (!snap.isActive || prev.activeCalories === snap.activeCalories)
+        ) {
+          return prev;
+        }
+        return snap;
+      });
     });
     return unsub;
   }, []);
@@ -849,24 +869,32 @@ export default function DashboardScreen() {
   // Persistent daily snapshot for analytics & biometric tracking
   useEffect(() => {
     const todayKey = formatDateKey();
-    computeAndSaveDailySnapshot(todayKey, {
-      overallScore: dynamicOverallScore,
-      steps: stepsCount,
-      activeCalories: totalActiveCaloriesBurned,
-      nutritionScore: dynamicNutritionScore,
-      caloriesConsumed,
-      proteinGrams,
-      carbsGrams,
-      fatGrams,
-      sleepScore: dynamicSleepScore,
-      sleepHours: effectiveSleepHours,
-      sleepQuality,
-      hydrationScore: dynamicHydrationScore,
-      hydrationMl: hydration.todayMl,
-      hydrationCups: waterCups,
-      screenScore: dynamicScreenScore,
-      screenMinutes: screenMinutesToday,
-    }).catch((err) => console.warn("[Dashboard] Daily snapshot save err:", err));
+    const sig = `${todayKey}|${dynamicOverallScore}|${stepsCount}|${totalActiveCaloriesBurned}|${caloriesConsumed}|${effectiveSleepHours}|${hydration.todayMl}|${screenMinutesToday}`;
+    if (lastSnapshotSigRef.current === sig) return;
+
+    const timer = setTimeout(() => {
+      lastSnapshotSigRef.current = sig;
+      computeAndSaveDailySnapshot(todayKey, {
+        overallScore: dynamicOverallScore,
+        steps: stepsCount,
+        activeCalories: totalActiveCaloriesBurned,
+        nutritionScore: dynamicNutritionScore,
+        caloriesConsumed,
+        proteinGrams,
+        carbsGrams,
+        fatGrams,
+        sleepScore: dynamicSleepScore,
+        sleepHours: effectiveSleepHours,
+        sleepQuality,
+        hydrationScore: dynamicHydrationScore,
+        hydrationMl: hydration.todayMl,
+        hydrationCups: waterCups,
+        screenScore: dynamicScreenScore,
+        screenMinutes: screenMinutesToday,
+      }).catch((err) => console.warn("[Dashboard] Daily snapshot save err:", err));
+    }, 1200);
+
+    return () => clearTimeout(timer);
   }, [
     dynamicOverallScore,
     dynamicNutritionScore,
@@ -1452,7 +1480,10 @@ export default function DashboardScreen() {
             </View>
 
             {/* Circular Score Gauge */}
-            <CircularScoreRing score={dynamicOverallScore} />
+            <CircularScoreRing
+              score={dynamicOverallScore}
+              replayKey={isFocused ? "dashboard-focus" : false}
+            />
           </View>
 
           {/* Quick Action Pills matching reference */}

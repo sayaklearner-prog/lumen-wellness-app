@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { Tabs, useRouter } from "expo-router";
 import { useIsFocused } from "@react-navigation/native";
 import {
@@ -37,15 +37,29 @@ function injectPillCSS() {
   const style = document.createElement("style");
   style.id = "lumen-pill-transitions";
   style.textContent = `
+    .lumen-tab-bar-shell {
+      contain: layout style;
+    }
+    .lumen-scene-contain {
+      contain: layout style;
+    }
+    .lumen-tab-btn {
+      transition: transform 90ms cubic-bezier(0.25, 0.1, 0.25, 1),
+                  opacity 90ms cubic-bezier(0.25, 0.1, 0.25, 1);
+    }
+    .lumen-tab-btn:active {
+      transform: scale3d(0.955, 0.955, 1);
+      opacity: 0.85;
+    }
     .lumen-sliding-pill-pos {
       position: absolute;
       left: 0;
       height: 48px;
       opacity: 0;
-      transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1),
-                  width 230ms cubic-bezier(0.22, 1, 0.36, 1),
-                  opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
-      will-change: transform, opacity;
+      transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+                  width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, width, opacity;
       pointer-events: none;
     }
     .lumen-sliding-pill-inner {
@@ -60,8 +74,8 @@ function injectPillCSS() {
       animation: lumenLabelFade 180ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     @keyframes lumenLabelFade {
-      from { opacity: 0; }
-      to   { opacity: 1; }
+      from { opacity: 0; transform: translate3d(0, 2px, 0); }
+      to   { opacity: 1; transform: translate3d(0, 0, 0); }
     }
   `;
   document.head.appendChild(style);
@@ -78,37 +92,84 @@ function TabSceneTransition({ children }: { children: React.ReactNode }) {
   const animRef = useRef<Animation | null>(null);
   const wasFocusedRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!IS_WEB) return;
+    const node = sceneRef.current as unknown as HTMLElement | null;
+    if (!node) return;
 
     if (!isFocused) {
       wasFocusedRef.current = false;
       animRef.current?.cancel();
+      animRef.current = null;
+      node.style.opacity = "";
+      node.style.transform = "";
+      node.style.willChange = "";
       return;
     }
 
-    if (!wasFocusedRef.current) {
-      wasFocusedRef.current = true;
-      const node = sceneRef.current as unknown as HTMLElement | null;
-      if (node && typeof node.animate === "function") {
-        animRef.current?.cancel();
-        animRef.current = node.animate(
+    if (wasFocusedRef.current) return;
+    wasFocusedRef.current = true;
+    animRef.current?.cancel();
+    animRef.current = null;
+
+    if (typeof node.animate !== "function") return;
+
+    node.style.willChange = "opacity, transform";
+    node.style.opacity = "0";
+    node.style.transform = "translate3d(0, 8px, 0)";
+
+    let raf1 = 0;
+    let raf2 = 0;
+    let cancelled = false;
+
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (cancelled) return;
+        const anim = node.animate(
           [
-            { opacity: 0.01, transform: "translate3d(0, 6px, 0)" },
+            { opacity: 0, transform: "translate3d(0, 8px, 0)" },
             { opacity: 1, transform: "translate3d(0, 0, 0)" },
           ],
           {
-            duration: 195,
+            duration: 215,
             easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "none",
           }
         );
-      }
-    }
+        node.style.opacity = "";
+        node.style.transform = "";
+        anim.onfinish = () => {
+          node.style.willChange = "";
+          if (animRef.current === anim) {
+            animRef.current = null;
+          }
+        };
+        anim.oncancel = () => {
+          node.style.willChange = "";
+        };
+        animRef.current = anim;
+      });
+    });
 
     return () => {
+      cancelled = true;
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
       animRef.current?.cancel();
+      animRef.current = null;
+      node.style.opacity = "";
+      node.style.transform = "";
+      node.style.willChange = "";
     };
   }, [isFocused]);
+
+  useEffect(() => {
+    if (!IS_WEB) return;
+    const node = sceneRef.current as unknown as HTMLElement | null;
+    if (node) {
+      node.classList.add("lumen-scene-contain");
+    }
+  }, []);
 
   if (!IS_WEB) {
     return <View style={styles.sceneContainer}>{children}</View>;
@@ -178,6 +239,8 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
   const prevActiveRouteRef = useRef<string | undefined>(undefined);
 
   // Web CSS-driven pill refs
+  const trackRef = useRef<View>(null);
+  const slotNodeRefs = useRef<Record<string, HTMLElement | null>>({});
   const pillPosRef = useRef<HTMLDivElement | null>(null);
   const pillInnerRef = useRef<HTMLDivElement | null>(null);
   const pillPopWebAnimRef = useRef<Animation | null>(null);
@@ -215,29 +278,47 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
     );
   }, []);
 
-  const updatePillWeb = useCallback((routeName: string, animate: boolean) => {
-    const rect = layoutsRef.current[routeName];
-    const el = pillPosRef.current;
-    if (!rect || !el) return;
+  const measureActiveSlotWeb = useCallback((routeName: string) => {
+    const trackEl = trackRef.current as unknown as HTMLElement | null;
+    const slotEl = slotNodeRefs.current[routeName];
+    if (!trackEl || !slotEl) return null;
+    const trackRect = trackEl.getBoundingClientRect();
+    const slotRect = slotEl.getBoundingClientRect();
+    if (!slotRect.width) return null;
+    const measured = {
+      x: slotRect.left - trackRect.left,
+      width: slotRect.width,
+    };
+    layoutsRef.current[routeName] = measured;
+    return measured;
+  }, []);
 
-    if (!animate) {
-      el.style.transition = "none";
+  const updatePillWeb = useCallback(
+    (routeName: string, animate: boolean) => {
+      const rect = measureActiveSlotWeb(routeName) ?? layoutsRef.current[routeName];
+      const el = pillPosRef.current;
+      if (!rect || !el) return;
+
+      if (!animate) {
+        el.style.transition = "none";
+        el.style.width = `${rect.width}px`;
+        el.style.transform = `translate3d(${rect.x}px, 0, 0)`;
+        el.style.opacity = "1";
+        pillInitializedWebRef.current = true;
+        requestAnimationFrame(() => {
+          if (pillPosRef.current) {
+            pillPosRef.current.style.transition = "";
+          }
+        });
+        return;
+      }
+
       el.style.width = `${rect.width}px`;
       el.style.transform = `translate3d(${rect.x}px, 0, 0)`;
       el.style.opacity = "1";
-      pillInitializedWebRef.current = true;
-      requestAnimationFrame(() => {
-        if (pillPosRef.current) {
-          pillPosRef.current.style.transition = "";
-        }
-      });
-      return;
-    }
-
-    el.style.width = `${rect.width}px`;
-    el.style.transform = `translate3d(${rect.x}px, 0, 0)`;
-    el.style.opacity = "1";
-  }, []);
+    },
+    [measureActiveSlotWeb]
+  );
 
   const triggerPillPopNative = useCallback(() => {
     if (IS_WEB) return;
@@ -303,7 +384,7 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
     [pillX, pillW, pillOpacity]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isPrimaryActive || !activeRouteName) {
       prevActiveRouteRef.current = undefined;
 
@@ -328,9 +409,13 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
     prevActiveRouteRef.current = activeRouteName;
 
     if (IS_WEB) {
+      // Measure synchronously right after commit (before paint) to avoid stale ResizeObserver jumps.
       updatePillWeb(activeRouteName, isInitialized);
       if (didSwitchTab) {
-        triggerPillPopWeb();
+        const raf = requestAnimationFrame(() => {
+          triggerPillPopWeb();
+        });
+        return () => cancelAnimationFrame(raf);
       }
     } else {
       labelOpacity.setValue(0);
@@ -357,10 +442,21 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
     labelOpacity,
   ]);
 
+  useEffect(() => {
+    if (!IS_WEB || typeof window === "undefined") return;
+    const handleResize = () => {
+      if (isPrimaryActive && activeRouteName) {
+        updatePillWeb(activeRouteName, false);
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [activeRouteName, isPrimaryActive, updatePillWeb]);
+
   const renderPill = () => {
     if (IS_WEB) {
       return (
-        <View style={styles.slidingPillTrack} pointerEvents="none">
+        <View ref={trackRef} style={styles.slidingPillTrack} pointerEvents="none">
           <div
             ref={(el) => {
               pillPosRef.current = el;
@@ -421,6 +517,7 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
           };
 
           const onSlotLayout = (e: LayoutChangeEvent) => {
+            if (IS_WEB) return;
             const { x, width } = e.nativeEvent.layout;
             const prev = layoutsRef.current[route.name];
             layoutsRef.current[route.name] = { x, width };
@@ -431,11 +528,7 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
                 Math.abs(prev.x - x) > 0.5 ||
                 Math.abs(prev.width - width) > 0.5)
             ) {
-              if (IS_WEB) {
-                updatePillWeb(route.name, pillInitializedWebRef.current);
-              } else {
-                animatePillToNative(route.name);
-              }
+              animatePillToNative(route.name);
             }
           };
 
@@ -466,14 +559,27 @@ const FloatingCapsuleTabBar = React.memo(function FloatingCapsuleTabBar({
           return (
             <Pressable
               key={route.key}
-              onLayout={onSlotLayout}
+              ref={(el) => {
+                if (IS_WEB) {
+                  const node = el as unknown as HTMLElement | null;
+                  slotNodeRefs.current[route.name] = node;
+                  if (node && !node.classList.contains("lumen-tab-btn")) {
+                    node.classList.add("lumen-tab-btn");
+                  }
+                }
+              }}
+              onLayout={IS_WEB ? undefined : onSlotLayout}
               onPress={onPress}
               accessibilityRole="button"
               accessibilityState={isFocused ? { selected: true } : {}}
-              style={({ pressed }) => [
-                styles.tabPressable,
-                pressed && { opacity: 0.84, transform: [{ scale: 0.965 }] },
-              ]}
+              style={
+                IS_WEB
+                  ? styles.tabPressable
+                  : ({ pressed }) => [
+                      styles.tabPressable,
+                      pressed && { opacity: 0.84, transform: [{ scale: 0.965 }] },
+                    ]
+              }
             >
               {isFocused ? (
                 <View style={styles.activeCapsuleSlot}>

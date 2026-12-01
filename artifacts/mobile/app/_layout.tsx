@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { useGetMyProfile, getGetMyProfileQueryKey, setBaseUrl } from "@workspace/api-client-react";
 import { storage } from "@/services/storage";
 import { isCalendarOAuthUrl, parseGoogleCalendarRedirect } from "@/services/googleAuth";
+import { SplashDotRing } from "@/components/motion/SplashDotRing";
 import "@/services/backNavigation";
 
 const IS_WEB = Platform.OS === "web";
@@ -34,129 +35,33 @@ const queryClient = new QueryClient({
   },
 });
 
+const MIN_SPLASH_MS = 480;
+
 let splashCssInjected = false;
 function injectSplashCSS() {
   if (splashCssInjected || !IS_WEB || typeof document === "undefined") return;
   splashCssInjected = true;
   const style = document.createElement("style");
-  style.id = "lumen-splash-dots";
+  style.id = "lumen-splash-transition";
   style.textContent = `
-    @keyframes lumenDotPulse {
-      0%, 100% { opacity: 0.3; transform: scale3d(0.75, 0.75, 1); }
-      50%      { opacity: 1;   transform: scale3d(1.15, 1.15, 1); }
+    .lumen-splash-overlay {
+      opacity: 1;
+      transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity;
     }
-    .lumen-splash-dot {
-      width: 8px; height: 8px; border-radius: 4px;
-      background-color: #10b981;
-      box-shadow: 0 0 6px rgba(16, 185, 129, 0.7);
-      will-change: opacity, transform;
+    .lumen-splash-overlay--out {
+      opacity: 0;
     }
-    .lumen-splash-dot-0 { animation: lumenDotPulse 1.02s cubic-bezier(0.4,0,0.6,1) 0ms infinite; }
-    .lumen-splash-dot-1 { animation: lumenDotPulse 1.02s cubic-bezier(0.4,0,0.6,1) 160ms infinite; }
-    .lumen-splash-dot-2 { animation: lumenDotPulse 1.02s cubic-bezier(0.4,0,0.6,1) 320ms infinite; }
-    .lumen-splash-overlay-out {
-      animation: lumenSplashBackdropOut 380ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    .lumen-splash-content {
+      transform: scale3d(1, 1, 1);
+      transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
     }
-    @keyframes lumenSplashBackdropOut {
-      from { opacity: 1; }
-      to   { opacity: 0; }
-    }
-    .lumen-splash-content-out {
-      animation: lumenSplashZoomOut 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-    }
-    @keyframes lumenSplashZoomOut {
-      from { transform: scale3d(1, 1, 1); }
-      to   { transform: scale3d(1.03, 1.03, 1); }
+    .lumen-splash-content--out {
+      transform: scale3d(1.03, 1.03, 1);
     }
   `;
   document.head.appendChild(style);
-}
-
-function SplashPulsingDotsWeb() {
-  injectSplashCSS();
-  return (
-    <View
-      accessibilityRole="progressbar"
-      accessibilityLabel="Loading Lumen OS"
-      style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 20 }}
-    >
-      <div className="lumen-splash-dot lumen-splash-dot-0" />
-      <div className="lumen-splash-dot lumen-splash-dot-1" />
-      <div className="lumen-splash-dot lumen-splash-dot-2" />
-    </View>
-  );
-}
-
-function SplashPulsingDotsNative() {
-  const dots = useRef(
-    Array.from({ length: 3 }, () => new Animated.Value(0))
-  ).current;
-
-  useEffect(() => {
-    const animations = dots.map((progress, index) =>
-      Animated.sequence([
-        Animated.delay(index * 160),
-        Animated.loop(
-          Animated.sequence([
-            Animated.timing(progress, {
-              toValue: 1,
-              duration: 420,
-              easing: Easing.inOut(Easing.ease),
-              useNativeDriver: true,
-            }),
-            Animated.timing(progress, {
-              toValue: 0,
-              duration: 420,
-              easing: Easing.inOut(Easing.ease),
-              useNativeDriver: true,
-            }),
-            Animated.delay(180),
-          ])
-        ),
-      ])
-    );
-
-    animations.forEach((anim) => anim.start());
-    return () => {
-      animations.forEach((anim) => anim.stop());
-    };
-  }, [dots]);
-
-  return (
-    <View
-      accessibilityRole="progressbar"
-      accessibilityLabel="Loading Lumen OS"
-      style={{ flexDirection: "row", alignItems: "center", gap: 9, height: 20 }}
-    >
-      {dots.map((progress, index) => {
-        const opacity = progress.interpolate({
-          inputRange: [0, 1],
-          outputRange: [0.3, 1],
-        });
-        const scale = progress.interpolate({
-          inputRange: [0, 1],
-          outputRange: [0.75, 1.15],
-        });
-        return (
-          <Animated.View
-            key={index}
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              backgroundColor: "#10b981",
-              opacity,
-              transform: [{ scale }],
-              shadowColor: "#10b981",
-              shadowOffset: { width: 0, height: 0 },
-              shadowOpacity: 0.7,
-              shadowRadius: 6,
-            }}
-          />
-        );
-      })}
-    </View>
-  );
 }
 
 function SplashBrandLockup() {
@@ -200,7 +105,7 @@ function SplashBrandLockup() {
       >
         Bio-Intelligence Platform
       </Text>
-      {IS_WEB ? <SplashPulsingDotsWeb /> : <SplashPulsingDotsNative />}
+      <SplashDotRing size={36} />
     </>
   );
 }
@@ -209,23 +114,47 @@ function SplashOverlayWeb({ showSplash }: { showSplash: boolean }) {
   injectSplashCSS();
   const [splashMounted, setSplashMounted] = useState(true);
   const [exiting, setExiting] = useState(false);
+  const mountedAtRef = useRef(Date.now());
 
   useEffect(() => {
     if (showSplash) {
+      mountedAtRef.current = Date.now();
       setSplashMounted(true);
       setExiting(false);
       return;
     }
-    setExiting(true);
-    const timer = setTimeout(() => setSplashMounted(false), 390);
-    return () => clearTimeout(timer);
+
+    let raf1 = 0;
+    let raf2 = 0;
+    let finishTimer: ReturnType<typeof setTimeout> | null = null;
+    const remaining = Math.max(0, MIN_SPLASH_MS - (Date.now() - mountedAtRef.current));
+
+    const startTimer = setTimeout(() => {
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          setExiting(true);
+          finishTimer = setTimeout(() => setSplashMounted(false), 430);
+        });
+      });
+    }, remaining);
+
+    return () => {
+      clearTimeout(startTimer);
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      if (finishTimer) clearTimeout(finishTimer);
+    };
   }, [showSplash]);
 
   if (!splashMounted) return null;
 
   return (
     <div
-      className={exiting ? "lumen-splash-overlay-out" : undefined}
+      className={
+        exiting
+          ? "lumen-splash-overlay lumen-splash-overlay--out"
+          : "lumen-splash-overlay"
+      }
       style={{
         position: "absolute",
         inset: 0,
@@ -235,17 +164,19 @@ function SplashOverlayWeb({ showSplash }: { showSplash: boolean }) {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        pointerEvents: showSplash ? "auto" : "none",
-        willChange: "opacity",
+        pointerEvents: showSplash && !exiting ? "auto" : "none",
       }}
     >
       <div
-        className={exiting ? "lumen-splash-content-out" : undefined}
+        className={
+          exiting
+            ? "lumen-splash-content lumen-splash-content--out"
+            : "lumen-splash-content"
+        }
         style={{
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          willChange: "transform",
         }}
       >
         <SplashBrandLockup />
@@ -258,38 +189,45 @@ function SplashOverlayNative({ showSplash }: { showSplash: boolean }) {
   const [splashMounted, setSplashMounted] = useState(true);
   const splashOpacity = useRef(new Animated.Value(1)).current;
   const splashScale = useRef(new Animated.Value(1)).current;
+  const mountedAtRef = useRef(Date.now());
 
   useEffect(() => {
     if (showSplash) {
+      mountedAtRef.current = Date.now();
       setSplashMounted(true);
       splashOpacity.setValue(1);
       splashScale.setValue(1);
       return;
     }
 
-    const anim = Animated.parallel([
-      Animated.timing(splashOpacity, {
-        toValue: 0,
-        duration: 380,
-        easing: Easing.inOut(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(splashScale, {
-        toValue: 1.03,
-        duration: 380,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]);
+    let anim: Animated.CompositeAnimation | null = null;
+    const remaining = Math.max(0, MIN_SPLASH_MS - (Date.now() - mountedAtRef.current));
+    const startTimer = setTimeout(() => {
+      anim = Animated.parallel([
+        Animated.timing(splashOpacity, {
+          toValue: 0,
+          duration: 380,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(splashScale, {
+          toValue: 1.03,
+          duration: 380,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]);
 
-    anim.start(({ finished }) => {
-      if (finished) {
-        setSplashMounted(false);
-      }
-    });
+      anim.start(({ finished }) => {
+        if (finished) {
+          setSplashMounted(false);
+        }
+      });
+    }, remaining);
 
     return () => {
-      anim.stop();
+      clearTimeout(startTimer);
+      anim?.stop();
     };
   }, [showSplash, splashOpacity, splashScale]);
 
@@ -358,16 +296,20 @@ function AuthGate() {
           const fontLink = document.createElement("link");
           fontLink.id = "lumen-google-fonts";
           fontLink.rel = "stylesheet";
+          fontLink.media = "print";
+          fontLink.onload = () => {
+            fontLink.media = "all";
+          };
           fontLink.href =
-            "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800;900&display=swap";
+            "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap";
           document.head.appendChild(fontLink);
         }
         if (!document.getElementById("lumen-font-style")) {
           const styleTag = document.createElement("style");
           styleTag.id = "lumen-font-style";
           styleTag.textContent = `
-            *, html, body, div, span, p, a, button, input, select, textarea {
-              font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Display', Roboto, 'Segoe UI', Helvetica, Arial, sans-serif !important;
+            html, body, #root, button, input, select, textarea, body [class*="css-text"] {
+              font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Display', Roboto, 'Segoe UI', Helvetica, Arial, sans-serif;
               -webkit-font-smoothing: antialiased;
               -moz-osx-font-smoothing: grayscale;
             }
