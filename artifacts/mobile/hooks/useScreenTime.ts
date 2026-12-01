@@ -61,18 +61,22 @@ export function useScreenTime() {
   const requestUsagePermission = useCallback(async () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     await digitalWellbeingService.requestUsagePermission();
-    setTimeout(() => {
-      checkPermissions();
-      refreshScreenTime();
-    }, 1200);
+    const recheck = () => {
+      checkPermissions().then((res) => {
+        if (res.usage) {
+          refreshScreenTime();
+        }
+      });
+    };
+    setTimeout(recheck, 700);
+    setTimeout(recheck, 1800);
   }, [checkPermissions, refreshScreenTime]);
 
   const requestDndPermission = useCallback(async () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     await digitalWellbeingService.requestDndPermission();
-    setTimeout(() => {
-      checkPermissions();
-    }, 1200);
+    setTimeout(() => checkPermissions(), 700);
+    setTimeout(() => checkPermissions(), 1800);
   }, [checkPermissions]);
 
   const loadInstalledApps = useCallback(async () => {
@@ -87,29 +91,62 @@ export function useScreenTime() {
       setPermissionGranted(newTel.permissionGranted);
     });
 
-    checkPermissions().then(async ({ usage }) => {
-      if (usage) {
-        await digitalWellbeingService.fetchTodayScreenTime();
-      }
-      await loadHistory();
-    });
+    const syncOnResume = () => {
+      checkPermissions().then(async ({ usage }) => {
+        if (usage) {
+          await digitalWellbeingService.fetchTodayScreenTime();
+        }
+        await loadHistory();
+      });
+    };
+
+    syncOnResume();
 
     const handleAppStateChange = (nextState: AppStateStatus) => {
       if (nextState === "active") {
-        checkPermissions().then(async ({ usage }) => {
-          if (usage) {
-            await digitalWellbeingService.fetchTodayScreenTime();
-          }
-          await loadHistory();
-        });
+        syncOnResume();
       }
     };
-
     const subAppState = AppState.addEventListener("change", handleAppStateChange);
+
+    // Capacitor Android WebView focus & visibility hooks ensure returning from Settings always refreshes
+    const handleVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        syncOnResume();
+      }
+    };
+    const handleFocus = () => {
+      syncOnResume();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibility);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", handleFocus);
+    }
+
+    let capAppHandle: { remove?: () => void } | null = null;
+    try {
+      const capApp = typeof window !== "undefined" ? (window as any).Capacitor?.Plugins?.App : null;
+      if (capApp && typeof capApp.addListener === "function") {
+        capAppHandle = capApp.addListener("appStateChange", (state: { isActive?: boolean }) => {
+          if (state?.isActive) syncOnResume();
+        });
+      }
+    } catch {}
 
     return () => {
       unsub();
       subAppState.remove();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibility);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", handleFocus);
+      }
+      try {
+        capAppHandle?.remove?.();
+      } catch {}
     };
   }, [checkPermissions, loadHistory]);
 

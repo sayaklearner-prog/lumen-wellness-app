@@ -1,10 +1,12 @@
 package com.meshmind.lumen;
 
+import android.app.Activity;
 import android.app.AppOpsManager;
 import android.app.KeyguardManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.usage.UsageEvents;
+import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
@@ -130,37 +132,66 @@ public class DigitalWellbeingPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    private void openSettingsScreen(PluginCall call, String action, boolean withPackageUri) {
+        Context ctx = getContext();
+        Activity activity = getActivity();
+        if (ctx == null && activity == null) {
+            call.reject("Context is null");
+            return;
+        }
+        String pkgName = ctx != null ? ctx.getPackageName() : activity.getPackageName();
+
+        try {
+            Intent intent = new Intent(action);
+            if (withPackageUri) {
+                intent.setData(Uri.parse("package:" + pkgName));
+            }
+            if (activity != null) {
+                activity.startActivity(intent);
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(intent);
+            }
+            JSObject ret = new JSObject();
+            ret.put("requested", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            if (withPackageUri) {
+                try {
+                    Intent fallback = new Intent(action);
+                    if (activity != null) {
+                        activity.startActivity(fallback);
+                    } else {
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(fallback);
+                    }
+                    JSObject ret = new JSObject();
+                    ret.put("requested", true);
+                    call.resolve(ret);
+                    return;
+                } catch (Exception ex) {
+                    call.reject("Could not open Settings: " + ex.getMessage());
+                    return;
+                }
+            }
+            call.reject("Could not open Settings: " + e.getMessage());
+        }
+    }
+
     /**
      * Requests Usage Access permission by opening Android Settings
      */
     @PluginMethod
     public void requestUsagePermission(PluginCall call) {
-        Context ctx = getContext();
-        if (ctx == null) {
-            call.reject("Context is null");
-            return;
-        }
+        openSettingsScreen(call, Settings.ACTION_USAGE_ACCESS_SETTINGS, true);
+    }
 
-        try {
-            Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
-            intent.setData(Uri.parse("package:" + ctx.getPackageName()));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(intent);
-            JSObject ret = new JSObject();
-            ret.put("requested", true);
-            call.resolve(ret);
-        } catch (Exception e) {
-            try {
-                Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(intent);
-                JSObject ret = new JSObject();
-                ret.put("requested", true);
-                call.resolve(ret);
-            } catch (Exception ex) {
-                call.reject("Could not open Usage Access Settings: " + ex.getMessage());
-            }
-        }
+    /**
+     * Opens App Info screen (needed on Android 13+ to tap ⋮ -> Allow restricted settings if Usage Access is greyed out)
+     */
+    @PluginMethod
+    public void openAppInfoSettings(PluginCall call) {
+        openSettingsScreen(call, Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true);
     }
 
     /**
@@ -186,22 +217,7 @@ public class DigitalWellbeingPlugin extends Plugin {
      */
     @PluginMethod
     public void requestDndPermission(PluginCall call) {
-        Context ctx = getContext();
-        if (ctx == null) {
-            call.reject("Context is null");
-            return;
-        }
-
-        try {
-            Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(intent);
-            JSObject ret = new JSObject();
-            ret.put("requested", true);
-            call.resolve(ret);
-        } catch (Exception e) {
-            call.reject("Could not open Notification Policy Settings: " + e.getMessage());
-        }
+        openSettingsScreen(call, Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false);
     }
 
     /**
@@ -449,6 +465,25 @@ public class DigitalWellbeingPlugin extends Plugin {
                 // Close any currently open foreground app at `end` if screen is interactive & unlocked
                 if (activePkg != null && activeStartTs > 0L && screenCurrentlyOn && isDeviceInteractiveAndUnlocked(ctx)) {
                     addClampedUsage(usageMap, systemIgnored, activePkg, activeStartTs, end, start, end);
+                }
+
+                // Fallback for OEMs where queryEvents buffer returned empty despite permission granted
+                if (usageMap.isEmpty()) {
+                    try {
+                        List<UsageStats> dailyStats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+                        if (dailyStats != null) {
+                            for (UsageStats stat : dailyStats) {
+                                if (stat == null) continue;
+                                String pkg = stat.getPackageName();
+                                long fgMs = stat.getTotalTimeInForeground();
+                                if (pkg == null || systemIgnored.contains(pkg) || fgMs <= 0L) continue;
+                                if (stat.getLastTimeStamp() >= start) {
+                                    long prev = usageMap.containsKey(pkg) ? usageMap.get(pkg) : 0L;
+                                    usageMap.put(pkg, Math.max(prev, Math.min(fgMs, end - start)));
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {}
                 }
 
                 int unlockCount = keyguardHiddenCount > 0 ? keyguardHiddenCount : screenWakeCount;

@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from "react";
+import React, { memo, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -45,6 +45,7 @@ import {
   FocusSessionType,
   ScreenTimeTelemetry,
   digitalWellbeingService,
+  isAndroidNativeApp,
 } from "@/services/digitalWellbeingService";
 import { FocusSessionRecord, ScreenTimeDaySummary } from "@/services/db";
 
@@ -218,6 +219,9 @@ export const ScreenTimeModal = memo(function ScreenTimeModal({
   setDndAutoToggle,
   handleSaveWellbeing,
 }: ScreenTimeModalProps) {
+  const isAndroidDevice = isAndroidNativeApp();
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
+
   const totalSecondsToday =
     screenTelemetry?.totalScreenSeconds > 0
       ? screenTelemetry.totalScreenSeconds
@@ -413,7 +417,7 @@ export const ScreenTimeModal = memo(function ScreenTimeModal({
                       {
                         backgroundColor: usagePermissionGranted
                           ? "#10b981"
-                          : Platform.OS === "android"
+                          : isAndroidDevice
                           ? "#f59e0b"
                           : "#38bdf8",
                       },
@@ -422,7 +426,7 @@ export const ScreenTimeModal = memo(function ScreenTimeModal({
                   <Text style={styles.headerSub} numberOfLines={1}>
                     {usagePermissionGranted
                       ? `UsageStats Live${syncedClockText ? ` • ${syncedClockText}` : ""}`
-                      : Platform.OS === "android"
+                      : isAndroidDevice
                       ? "Usage Access permission required"
                       : "Android OS sensor telemetry"}
                   </Text>
@@ -431,7 +435,7 @@ export const ScreenTimeModal = memo(function ScreenTimeModal({
             </View>
 
             <View style={styles.headerActions}>
-              {usagePermissionGranted && (
+              {(usagePermissionGranted || isAndroidDevice) && (
                 <Pressable
                   onPress={() => {
                     triggerHaptic("light");
@@ -552,12 +556,12 @@ export const ScreenTimeModal = memo(function ScreenTimeModal({
                   <View
                     style={[
                       styles.permissionBanner,
-                      Platform.OS !== "android" && styles.permissionBannerInfo,
+                      !isAndroidDevice && styles.permissionBannerInfo,
                     ]}
                   >
                     <View style={styles.permissionTopRow}>
                       <View style={styles.permissionIconCircle}>
-                        {Platform.OS === "android" ? (
+                        {isAndroidDevice ? (
                           <AlertCircle size={17} color="#fbbf24" />
                         ) : (
                           <Smartphone size={17} color="#38bdf8" />
@@ -565,42 +569,82 @@ export const ScreenTimeModal = memo(function ScreenTimeModal({
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.permissionTitle}>
-                          {Platform.OS === "android"
+                          {isAndroidDevice
                             ? "Usage Access Permission Needed"
                             : "Android UsageStats Sensor"}
                         </Text>
                         <Text style={styles.permissionSub}>
-                          {Platform.OS === "android"
-                            ? "Grant Usage Access so Lumen can reconstruct exact chronological screen sessions matching Android Digital Wellbeing."
+                          {isAndroidDevice
+                            ? "Allow Lumen in Android Usage Access settings to read real phone screen time, app breakdown, and unlocks."
                             : "Live foreground app telemetry runs on native Android devices via UsageStatsManager."}
                         </Text>
                       </View>
                     </View>
 
-                    {Platform.OS === "android" && (
-                      <View style={styles.permissionActions}>
-                        <Pressable
-                          style={styles.permissionPrimaryBtn}
-                          onPress={requestUsagePermission}
-                        >
-                          <ShieldCheck size={14} color="#06140e" />
-                          <Text style={styles.permissionPrimaryText}>
-                            Grant Usage Access
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          style={styles.permissionSecondaryBtn}
-                          onPress={requestAccessibilityAndUsagePermission}
-                        >
-                          <Text style={styles.permissionSecondaryText}>Setup Guide</Text>
-                        </Pressable>
-                        <Pressable
-                          style={styles.permissionSecondaryBtn}
-                          onPress={openDndSettings}
-                        >
-                          <Text style={styles.permissionSecondaryText}>DND Policy</Text>
-                        </Pressable>
-                      </View>
+                    {isAndroidDevice && (
+                      <>
+                        <View style={styles.permissionActions}>
+                          <Pressable
+                            style={styles.permissionPrimaryBtn}
+                            onPress={requestUsagePermission}
+                          >
+                            <ShieldCheck size={14} color="#06140e" />
+                            <Text style={styles.permissionPrimaryText}>
+                              Grant Usage Access
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            style={styles.permissionSecondaryBtn}
+                            onPress={() => {
+                              triggerHaptic("selection");
+                              setShowSetupGuide((prev) => !prev);
+                            }}
+                          >
+                            <Text style={styles.permissionSecondaryText}>
+                              {showSetupGuide ? "Hide Guide" : "Setup Guide"}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            style={styles.permissionSecondaryBtn}
+                            onPress={refreshScreenTime}
+                          >
+                            <Text style={styles.permissionSecondaryText}>Verify Now</Text>
+                          </Pressable>
+                        </View>
+
+                        {showSetupGuide && (
+                          <View style={styles.setupGuideBox}>
+                            <Text style={styles.setupGuideTitle}>
+                              How to enable on Android 13 / 14 / 15:
+                            </Text>
+                            <Text style={styles.setupGuideStep}>
+                              1. Tap <Text style={styles.setupGuideBold}>Grant Usage Access</Text> → select{" "}
+                              <Text style={styles.setupGuideBold}>Lumen</Text> → turn on{" "}
+                              <Text style={styles.setupGuideBold}>Permit usage access</Text>.
+                            </Text>
+                            <Text style={styles.setupGuideStep}>
+                              2. If the toggle is greyed out ("Restricted setting"), tap{" "}
+                              <Text style={styles.setupGuideBold}>Open App Info</Text> below → tap{" "}
+                              <Text style={styles.setupGuideBold}>⋮ (top right)</Text> →{" "}
+                              <Text style={styles.setupGuideBold}>Allow restricted settings</Text>, then retry Step 1.
+                            </Text>
+                            <View style={styles.permissionActions}>
+                              <Pressable
+                                style={styles.permissionSecondaryBtn}
+                                onPress={() => digitalWellbeingService.openAppInfoSettings()}
+                              >
+                                <Text style={styles.permissionSecondaryText}>Open App Info</Text>
+                              </Pressable>
+                              <Pressable
+                                style={styles.permissionSecondaryBtn}
+                                onPress={openDndSettings}
+                              >
+                                <Text style={styles.permissionSecondaryText}>DND Policy</Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        )}
+                      </>
                     )}
                   </View>
                 )}
@@ -1373,7 +1417,7 @@ export const ScreenTimeModal = memo(function ScreenTimeModal({
                     />
                   </View>
 
-                  {Platform.OS === "android" && !dndGranted && (
+                  {isAndroidDevice && !dndGranted && (
                     <Pressable
                       onPress={() =>
                         requestDndPermission ? requestDndPermission() : openDndSettings()
@@ -1595,6 +1639,28 @@ const styles = StyleSheet.create({
     color: "#e2ece7",
     fontSize: 11,
     fontWeight: "700",
+  },
+  setupGuideBox: {
+    backgroundColor: "rgba(6, 16, 12, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(245, 158, 11, 0.25)",
+    borderRadius: 12,
+    padding: 11,
+    gap: 6,
+  },
+  setupGuideTitle: {
+    color: "#fde68a",
+    fontSize: 11.5,
+    fontWeight: "800",
+  },
+  setupGuideStep: {
+    color: "#cbd5e1",
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  setupGuideBold: {
+    color: "#ffffff",
+    fontWeight: "800",
   },
   heroCard: {
     backgroundColor: "rgba(255, 255, 255, 0.05)",

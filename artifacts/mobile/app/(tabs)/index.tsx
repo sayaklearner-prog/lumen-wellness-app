@@ -383,6 +383,7 @@ export default function DashboardScreen() {
     loadHistory,
     requestUsagePermission,
     requestDndPermission,
+    checkPermissions,
   } = useScreenTime();
 
   useEffect(() => {
@@ -1666,9 +1667,11 @@ export default function DashboardScreen() {
               triggerHaptic();
               setWellbeingTab(liveFocus.isActive ? "focus" : "usage");
               loadHistory();
-              if (usagePermissionGranted) {
-                refreshScreenTime();
-              }
+              checkPermissions().then((res) => {
+                if (res.usage) {
+                  refreshScreenTime();
+                }
+              });
               setShowScreenTimeModal(true);
             }}
           >

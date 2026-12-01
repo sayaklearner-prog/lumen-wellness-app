@@ -266,6 +266,7 @@ export interface LiveFocusState {
 interface DigitalWellbeingNativePlugin {
   checkUsagePermission(): Promise<{ granted: boolean; apiLevel: number }>;
   requestUsagePermission(): Promise<{ requested: boolean }>;
+  openAppInfoSettings(): Promise<{ requested: boolean }>;
   checkDndPermission(): Promise<{ granted: boolean }>;
   requestDndPermission(): Promise<{ requested: boolean }>;
   setDndMode(options: { enabled: boolean }): Promise<{ success: boolean; enabled: boolean }>;
@@ -306,6 +307,24 @@ const getNativePlugin = (): DigitalWellbeingNativePlugin | null => {
   }
   return null;
 };
+
+/**
+ * True when running on native React Native Android OR inside the Capacitor Android APK WebView
+ * (where React Native's `Platform.OS` evaluates to `"web"`).
+ */
+export function isAndroidNativeApp(): boolean {
+  if (Platform.OS === "android") return true;
+  const cap = getCapacitor();
+  if (!cap) return false;
+  try {
+    const plat = typeof cap.getPlatform === "function" ? cap.getPlatform() : cap.platform;
+    if (plat === "android") return true;
+    if (typeof cap.isNativePlatform === "function" && cap.isNativePlatform() && plat !== "ios") {
+      return true;
+    }
+  } catch {}
+  return Boolean(getNativePlugin());
+}
 
 // ============================================================================
 // 4. MAIN DIGITAL WELLBEING SERVICE CLASS
@@ -479,6 +498,31 @@ class DigitalWellbeingService {
     }
     // Fallback to deep link intent
     await this.openUsageAccessSettings();
+  }
+
+  public async openAppInfoSettings(): Promise<boolean> {
+    this.triggerHaptic();
+    const native = getNativePlugin();
+    if (native && typeof native.openAppInfoSettings === "function") {
+      try {
+        await native.openAppInfoSettings();
+        return true;
+      } catch (err) {
+        console.warn("Error calling native openAppInfoSettings:", err);
+      }
+    }
+    if (isAndroidNativeApp()) {
+      try {
+        await Linking.openURL("package:com.meshmind.lumen");
+        return true;
+      } catch {
+        try {
+          await Linking.openSettings();
+          return true;
+        } catch {}
+      }
+    }
+    return false;
   }
 
   public async checkDndPermission(): Promise<{ granted: boolean }> {
@@ -863,7 +907,14 @@ class DigitalWellbeingService {
 
   public async openUsageAccessSettings(): Promise<boolean> {
     this.triggerHaptic();
-    if (Platform.OS === "android") {
+    const native = getNativePlugin();
+    if (native) {
+      try {
+        await native.requestUsagePermission();
+        return true;
+      } catch {}
+    }
+    if (isAndroidNativeApp()) {
       try {
         await Linking.openURL("intent:#Intent;action=android.settings.USAGE_ACCESS_SETTINGS;data=package:com.meshmind.lumen;end");
         return true;
@@ -883,7 +934,7 @@ class DigitalWellbeingService {
 
   public async openAccessibilitySettings(): Promise<boolean> {
     this.triggerHaptic();
-    if (Platform.OS === "android") {
+    if (isAndroidNativeApp()) {
       try {
         await Linking.sendIntent("android.settings.ACCESSIBILITY_SETTINGS");
         return true;
@@ -903,7 +954,7 @@ class DigitalWellbeingService {
 
   public async openOverlaySettings(): Promise<boolean> {
     this.triggerHaptic();
-    if (Platform.OS === "android") {
+    if (isAndroidNativeApp()) {
       try {
         await Linking.openURL("package:com.meshmind.lumen");
         return true;
@@ -923,7 +974,14 @@ class DigitalWellbeingService {
 
   public async openDndSettings(): Promise<boolean> {
     this.triggerHaptic();
-    if (Platform.OS === "android") {
+    const native = getNativePlugin();
+    if (native) {
+      try {
+        await native.requestDndPermission();
+        return true;
+      } catch {}
+    }
+    if (isAndroidNativeApp()) {
       try {
         await Linking.sendIntent("android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS");
         return true;
@@ -942,7 +1000,12 @@ class DigitalWellbeingService {
   }
 
   public promptGuidedPermissionDialog(): void {
-    if (Platform.OS === "android") {
+    if (isAndroidNativeApp()) {
+      if (Platform.OS === "web") {
+        // React Native Web Alert.alert is a no-op; open Usage Access directly.
+        this.requestUsagePermission();
+        return;
+      }
       Alert.alert(
         "🛡️ Digital Wellbeing & Screen Access",
         "Lumen connects directly to Android's Usage Stats APIs to fetch real screen time, track app usage, and protect focus time.\n\nChoose permission to configure:",
@@ -956,8 +1019,8 @@ class DigitalWellbeingService {
             onPress: () => this.requestDndPermission(),
           },
           {
-            text: "Open System App Settings",
-            onPress: () => Linking.openSettings(),
+            text: "Open App Info Settings",
+            onPress: () => this.openAppInfoSettings(),
           },
           { text: "Dismiss", style: "cancel" },
         ]
