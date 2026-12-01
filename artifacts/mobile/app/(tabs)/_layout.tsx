@@ -44,21 +44,19 @@ function injectPillCSS() {
       contain: layout style;
     }
     .lumen-tab-btn {
-      transition: transform 90ms cubic-bezier(0.25, 0.1, 0.25, 1),
-                  opacity 90ms cubic-bezier(0.25, 0.1, 0.25, 1);
+      transition: transform 90ms cubic-bezier(0.25, 0.1, 0.25, 1);
     }
     .lumen-tab-btn:active {
-      transform: scale3d(0.955, 0.955, 1);
-      opacity: 0.85;
+      transform: scale3d(0.97, 0.97, 1);
     }
     .lumen-sliding-pill-pos {
       position: absolute;
       left: 0;
       height: 48px;
       opacity: 0;
-      transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-                  width 220ms cubic-bezier(0.22, 1, 0.36, 1),
-                  opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+                  width 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                  opacity 130ms cubic-bezier(0.22, 1, 0.36, 1);
       will-change: transform, width, opacity;
       pointer-events: none;
     }
@@ -71,7 +69,7 @@ function injectPillCSS() {
       will-change: transform;
     }
     .lumen-tab-label-enter {
-      animation: lumenLabelFade 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      animation: lumenLabelFade 160ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     @keyframes lumenLabelFade {
       from { opacity: 0; transform: translate3d(0, 2px, 0); }
@@ -86,6 +84,8 @@ function injectPillCSS() {
  * Replaces JS-thread `@react-navigation/bottom-tabs` Animated scene interpolation
  * so switching tabs animates on Chromium's compositor thread with zero JS jank.
  */
+let initialTabBootHandled = false;
+
 function TabSceneTransition({ children }: { children: React.ReactNode }) {
   const isFocused = useIsFocused();
   const sceneRef = useRef<View>(null);
@@ -109,6 +109,13 @@ function TabSceneTransition({ children }: { children: React.ReactNode }) {
 
     if (wasFocusedRef.current) return;
     wasFocusedRef.current = true;
+
+    // Render the first booted tab immediately (Splash overlay handles initial entrance).
+    if (!initialTabBootHandled) {
+      initialTabBootHandled = true;
+      return;
+    }
+
     animRef.current?.cancel();
     animRef.current = null;
 
@@ -131,7 +138,7 @@ function TabSceneTransition({ children }: { children: React.ReactNode }) {
             { opacity: 1, transform: "translate3d(0, 0, 0)" },
           ],
           {
-            duration: 215,
+            duration: 195,
             easing: "cubic-bezier(0.22, 1, 0.36, 1)",
             fill: "none",
           }
@@ -618,7 +625,7 @@ function TabsContent() {
   }, [router]);
 
   return (
-    <>
+    <View style={{ flex: 1, backgroundColor: THEME.colors.bgSolid }}>
       {/* 24/7 Continuous Internal Device Step & Motion Tracker */}
       <GlobalStepTracker />
 
@@ -632,8 +639,17 @@ function TabsContent() {
           IS_WEB
             ? {
                 headerShown: false,
-                animation: "none",
-                sceneStyle: { backgroundColor: THEME.colors.bgSolid },
+                animation: "fade",
+                // Keep outgoing tab visible underneath during GPU crossfade (prevents 1-frame dark blink).
+                transitionSpec: {
+                  animation: "timing",
+                  config: {
+                    duration: 240,
+                    easing: Easing.out(Easing.cubic),
+                  },
+                },
+                sceneStyleInterpolator: () => ({ sceneStyle: {} }),
+                sceneStyle: { backgroundColor: "transparent" },
               }
             : {
                 headerShown: false,
@@ -682,7 +698,7 @@ function TabsContent() {
 
       {/* Health OS Control Center Modal (HUD) */}
       <HealthOsControlCenterModal visible={isControlCenterOpen} onClose={closeControlCenter} />
-    </>
+    </View>
   );
 }
 
@@ -699,6 +715,7 @@ export default function TabsLayout() {
 const styles = StyleSheet.create({
   sceneContainer: {
     flex: 1,
+    backgroundColor: THEME.colors.bgSolid,
   },
   floatingBarWrapper: {
     position: "absolute",
