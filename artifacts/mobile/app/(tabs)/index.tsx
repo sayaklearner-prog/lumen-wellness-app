@@ -368,23 +368,35 @@ export default function DashboardScreen() {
   const {
     telemetry: screenTelemetry,
     permissionGranted: usagePermissionGranted,
+    dndGranted,
     isRefreshing: isScreenRefreshing,
+    history7Days,
     refreshScreenTime,
+    loadHistory,
     requestUsagePermission,
+    requestDndPermission,
   } = useScreenTime();
 
   useEffect(() => {
-    if (screenTelemetry.totalScreenMinutes > 0) {
+    if (
+      screenTelemetry.permissionGranted ||
+      screenTelemetry.totalScreenMinutes > 0 ||
+      (screenTelemetry.totalScreenSeconds || 0) > 0
+    ) {
       setScreenMinutesToday(screenTelemetry.totalScreenMinutes);
+    }
+    if (screenTelemetry.totalScreenMinutes > 0) {
       proactiveAlertEngine.evaluateScreenTime(
         screenTelemetry.totalScreenMinutes,
         screenLimitMinutes || 240
       );
     }
-  }, [screenTelemetry.totalScreenMinutes, screenLimitMinutes]);
-
-  // Background app usage session tracking
-  const appActiveTimestamp = useRef<number>(Date.now());
+  }, [
+    screenTelemetry.permissionGranted,
+    screenTelemetry.totalScreenMinutes,
+    screenTelemetry.totalScreenSeconds,
+    screenLimitMinutes,
+  ]);
 
   const { data: profile } = useGetProfile();
   const { data: dashboard, refetch } = useGetTodayDashboard();
@@ -612,34 +624,6 @@ export default function DashboardScreen() {
     return unsub;
   }, []);
 
-  // Listen to AppState to accumulate live phone foreground screen time
-  useEffect(() => {
-    const handleAppStateChange = (nextState: AppStateStatus) => {
-      if (nextState === "active") {
-        appActiveTimestamp.current = Date.now();
-      } else if (nextState === "background" || nextState === "inactive") {
-        const elapsedSeconds = (Date.now() - appActiveTimestamp.current) / 1000;
-        const additionalMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
-        setScreenMinutesToday((prev) => {
-          const nextVal = prev + additionalMinutes;
-          storage.setItem(
-            "lumen_digital_wellbeing",
-            JSON.stringify({
-              screenMinutes: nextVal,
-              screenLimitMinutes,
-              focusModeActive,
-              windDownActive,
-            })
-          );
-          return nextVal;
-        });
-      }
-    };
-
-    const sub = AppState.addEventListener("change", handleAppStateChange);
-    return () => sub.remove();
-  }, [screenLimitMinutes, focusModeActive, windDownActive]);
-
   const handleRefresh = async () => {
     triggerHaptic();
     setRefreshing(true);
@@ -789,23 +773,34 @@ export default function DashboardScreen() {
 
   // 4. Dynamic Screen Time (Digital Wellbeing) Score & Label
   const dynamicScreenScore = useMemo(() => {
-    if (screenMinutesToday === 0) return 0.0;
-    const ratio = screenMinutesToday / screenLimitMinutes;
+    const effectiveMinutes =
+      screenMinutesToday > 0
+        ? screenMinutesToday
+        : (screenTelemetry.totalScreenSeconds || 0) > 0
+        ? screenTelemetry.totalScreenSeconds / 60
+        : 0;
+    if (effectiveMinutes === 0) return 0.0;
+    const ratio = effectiveMinutes / Math.max(1, screenLimitMinutes);
     if (ratio <= 0.7) return 9.5;
     if (ratio <= 0.9) return 8.5;
     if (ratio <= 1.05) return 7.2;
     return Math.max(1.0, Number((6.0 - (ratio - 1.05) * 8).toFixed(1)));
-  }, [screenMinutesToday, screenLimitMinutes]);
+  }, [screenMinutesToday, screenTelemetry.totalScreenSeconds, screenLimitMinutes]);
 
   const dynamicScreenLabel = useMemo(() => {
-    if (screenMinutesToday === 0) return "Tap to connect";
+    if (screenMinutesToday === 0) {
+      if ((screenTelemetry.totalScreenSeconds || 0) > 0) {
+        return `${screenTelemetry.totalScreenSeconds}s • Active`;
+      }
+      return usagePermissionGranted ? "Live • Standby" : "Tap to connect";
+    }
     const hours = Math.floor(screenMinutesToday / 60);
     const mins = screenMinutesToday % 60;
-    const timeStr = `${hours}h ${mins}m`;
+    const timeStr = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
     if (dynamicScreenScore >= 8.5) return `${timeStr} • Balanced`;
     if (dynamicScreenScore >= 7.0) return `${timeStr} • Moderate`;
     return `${timeStr} • Strain`;
-  }, [screenMinutesToday, dynamicScreenScore]);
+  }, [screenMinutesToday, screenTelemetry.totalScreenSeconds, usagePermissionGranted, dynamicScreenScore]);
 
   // 5. Dynamic Hydration Score & Label
   const dynamicHydrationScore = useMemo(() => {
@@ -1237,17 +1232,35 @@ export default function DashboardScreen() {
     );
   };
 
-  // Digital Wellbeing save handler
+  // Digital Wellbeing save handler (preserves real UsageStats categories & uses local date key)
   const handleSaveWellbeing = async () => {
     triggerHaptic("success");
+    const todayLocal = formatDateKey();
+    const cats = screenTelemetry.categories;
+    const realMinutes =
+      screenTelemetry.totalScreenMinutes > 0
+        ? screenTelemetry.totalScreenMinutes
+        : screenMinutesToday;
+    const lightweightApps = (screenTelemetry.apps || []).slice(0, 15).map((a) => ({
+      packageName: a.packageName,
+      appName: a.appName,
+      screenSeconds: a.screenSeconds,
+      screenMinutes: a.screenMinutes,
+      category: a.category,
+    }));
+
     const screenRecord: ScreenTimeRecord = {
-      id: `screen-${new Date().toISOString().slice(0, 10)}`,
-      screenMinutes: screenMinutesToday,
+      id: `screen-${todayLocal}`,
+      screenMinutes: realMinutes,
+      totalScreenSeconds: screenTelemetry.totalScreenSeconds || realMinutes * 60,
       limitMinutes: screenLimitMinutes,
-      productivityMinutes: Math.round(screenMinutesToday * 0.45),
-      socialMinutes: Math.round(screenMinutesToday * 0.27),
-      mediaMinutes: Math.round(screenMinutesToday * 0.21),
-      wellbeingMinutes: Math.round(screenMinutesToday * 0.07),
+      productivityMinutes: cats?.productivity?.minutes ?? 0,
+      socialMinutes: cats?.social?.minutes ?? 0,
+      mediaMinutes: cats?.entertainment?.minutes ?? 0,
+      gamingMinutes: cats?.gaming?.minutes ?? 0,
+      wellbeingMinutes: cats?.other?.minutes ?? 0,
+      unlockCount: screenTelemetry.unlockCount ?? 0,
+      appsJson: lightweightApps.length > 0 ? JSON.stringify(lightweightApps) : undefined,
       focusMode: focusModeActive,
       windDown: windDownActive,
       loggedAt: new Date().toISOString(),
@@ -1266,14 +1279,16 @@ export default function DashboardScreen() {
     await storage.setItem(
       "lumen_digital_wellbeing",
       JSON.stringify({
-        screenMinutes: screenMinutesToday,
+        screenMinutes: realMinutes,
         screenLimitMinutes,
         focusModeActive,
         windDownActive,
       })
     );
+    await loadHistory();
     setShowScreenTimeModal(false);
-    Alert.alert("Wellbeing Calibrated", `Daily screen limit set to ${screenLimitMinutes / 60}h with Wind Down scheduled.`);
+    const hrs = (screenLimitMinutes / 60).toFixed(screenLimitMinutes % 60 === 0 ? 0 : 1);
+    Alert.alert("Wellbeing Calibrated", `Daily screen limit set to ${hrs}h with Wind Down scheduled.`);
   };
 
   return (
@@ -1619,6 +1634,10 @@ export default function DashboardScreen() {
             onPress={() => {
               triggerHaptic();
               setWellbeingTab(liveFocus.isActive ? "focus" : "usage");
+              loadHistory();
+              if (usagePermissionGranted) {
+                refreshScreenTime();
+              }
               setShowScreenTimeModal(true);
             }}
           >
@@ -2068,9 +2087,12 @@ export default function DashboardScreen() {
           setScreenLimitMinutes={setScreenLimitMinutes}
           dynamicScreenScore={dynamicScreenScore}
           usagePermissionGranted={usagePermissionGranted}
+          dndGranted={dndGranted}
           isScreenRefreshing={isScreenRefreshing}
+          history7Days={history7Days}
           refreshScreenTime={refreshScreenTime}
           requestUsagePermission={requestUsagePermission}
+          requestDndPermission={requestDndPermission}
           requestAccessibilityAndUsagePermission={requestAccessibilityAndUsagePermission}
           openDndSettings={openDndSettings}
           liveFocus={liveFocus}
@@ -2090,7 +2112,9 @@ export default function DashboardScreen() {
           windDownActive={windDownActive}
           setWindDownActive={setWindDownActive}
           bedtimeHour={bedtimeHour}
+          setBedtimeHour={setBedtimeHour}
           wakeHour={wakeHour}
+          setWakeHour={setWakeHour}
           dndAutoToggle={dndAutoToggle}
           setDndAutoToggle={setDndAutoToggle}
           handleSaveWellbeing={handleSaveWellbeing}

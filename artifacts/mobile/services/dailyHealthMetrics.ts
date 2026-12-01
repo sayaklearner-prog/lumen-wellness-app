@@ -13,6 +13,7 @@ import {
   getHydrationEntriesForDate,
   getScreenTimeToday,
   getScreenTimeForDate,
+  getWellbeingConfig,
   formatDateKey,
   getProfileState,
   getKV,
@@ -108,12 +109,13 @@ export async function computeAndSaveDailySnapshot(
   };
 
   // Fetch domain logs specific to target date across SQLite, storage fallbacks, and ambient telemetry
-  const [meals, workouts, sleep, hydrationEntries, screenTime, ambientStepsStr, ambientCalsStr] = await Promise.all([
+  const [meals, workouts, sleep, hydrationEntries, screenTime, wellbeingConfig, ambientStepsStr, ambientCalsStr] = await Promise.all([
     getAggregatedMealsForDate(dateStr).catch(() => [] as MealRecord[]),
     getWorkouts(dateStr).catch(() => [] as WorkoutRecord[]),
     getSleepForDate(dateStr).catch(() => null),
     getHydrationEntriesForDate(dateStr).catch(() => [] as HydrationEntryRecord[]),
     getScreenTimeForDate(dateStr).catch(() => null),
+    getWellbeingConfig().catch(() => null),
     getKV(`lumen_daily_steps_${dateStr}`).catch(() => null),
     getKV(`lumen_daily_cals_${dateStr}`).catch(() => null),
   ]);
@@ -225,7 +227,7 @@ export async function computeAndSaveDailySnapshot(
   const screenMinutes = overrides?.screenMinutes ?? (screenTime?.screenMinutes || 0);
   let screenScore = overrides?.screenScore ?? 0;
   if (overrides?.screenScore === undefined && screenMinutes > 0) {
-    const limit = screenTime?.limitMinutes || 180;
+    const limit = screenTime?.limitMinutes || wellbeingConfig?.dailyLimitMinutes || 240;
     const ratio = screenMinutes / limit;
     if (ratio <= 0.7) screenScore = 9.5;
     else if (ratio <= 0.9) screenScore = 8.5;

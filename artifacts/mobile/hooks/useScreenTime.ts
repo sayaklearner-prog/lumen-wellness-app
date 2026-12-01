@@ -6,6 +6,7 @@ import {
   ScreenTimeTelemetry,
   InstalledAppItem,
 } from "@/services/digitalWellbeingService";
+import { ScreenTimeDaySummary } from "@/services/db";
 
 export function useScreenTime() {
   const [telemetry, setTelemetry] = useState<ScreenTimeTelemetry>(
@@ -15,6 +16,7 @@ export function useScreenTime() {
   const [dndGranted, setDndGranted] = useState<boolean | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [installedApps, setInstalledApps] = useState<InstalledAppItem[]>([]);
+  const [history7Days, setHistory7Days] = useState<ScreenTimeDaySummary[]>([]);
 
   const triggerHaptic = (style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) => {
     if (Platform.OS !== "web") {
@@ -24,6 +26,16 @@ export function useScreenTime() {
     }
   };
 
+  const loadHistory = useCallback(async () => {
+    try {
+      const h = await digitalWellbeingService.getSevenDayHistory();
+      setHistory7Days(h);
+      return h;
+    } catch {
+      return [];
+    }
+  }, []);
+
   const refreshScreenTime = useCallback(async () => {
     triggerHaptic();
     setIsRefreshing(true);
@@ -31,11 +43,12 @@ export function useScreenTime() {
       const data = await digitalWellbeingService.fetchTodayScreenTime();
       setTelemetry(data);
       setPermissionGranted(data.permissionGranted);
+      await loadHistory();
       return data;
     } finally {
       setIsRefreshing(false);
     }
-  }, []);
+  }, [loadHistory]);
 
   const checkPermissions = useCallback(async () => {
     const usage = await digitalWellbeingService.checkUsagePermission();
@@ -48,7 +61,6 @@ export function useScreenTime() {
   const requestUsagePermission = useCallback(async () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     await digitalWellbeingService.requestUsagePermission();
-    // Re-check after small delay for user return
     setTimeout(() => {
       checkPermissions();
       refreshScreenTime();
@@ -75,20 +87,20 @@ export function useScreenTime() {
       setPermissionGranted(newTel.permissionGranted);
     });
 
-    // Check permissions and load screen time initially
-    checkPermissions().then(({ usage }) => {
+    checkPermissions().then(async ({ usage }) => {
       if (usage) {
-        digitalWellbeingService.fetchTodayScreenTime();
+        await digitalWellbeingService.fetchTodayScreenTime();
       }
+      await loadHistory();
     });
 
-    // When app resumes from background (user returning from Android Settings), re-check!
     const handleAppStateChange = (nextState: AppStateStatus) => {
       if (nextState === "active") {
-        checkPermissions().then(({ usage }) => {
+        checkPermissions().then(async ({ usage }) => {
           if (usage) {
-            digitalWellbeingService.fetchTodayScreenTime();
+            await digitalWellbeingService.fetchTodayScreenTime();
           }
+          await loadHistory();
         });
       }
     };
@@ -99,7 +111,7 @@ export function useScreenTime() {
       unsub();
       subAppState.remove();
     };
-  }, [checkPermissions]);
+  }, [checkPermissions, loadHistory]);
 
   return {
     telemetry,
@@ -107,7 +119,9 @@ export function useScreenTime() {
     dndGranted,
     isRefreshing,
     installedApps,
+    history7Days,
     refreshScreenTime,
+    loadHistory,
     requestUsagePermission,
     requestDndPermission,
     checkPermissions,

@@ -53,7 +53,12 @@ import {
   computeAndSaveDailySnapshot,
   purgeSimulatedHealthMetrics,
 } from "@/services/dailyHealthMetrics";
-import { DailyHealthRecord, getDailyHealthRecord } from "@/services/db";
+import {
+  DailyHealthRecord,
+  getDailyHealthRecord,
+  getScreenTimeForDate,
+  getWellbeingConfig,
+} from "@/services/db";
 import { storage } from "@/services/storage";
 import { synthesizeThreePillarBiometricsWithGemini } from "@/services/geminiAi";
 import { registerBackHandler } from "@/services/backNavigation";
@@ -117,6 +122,7 @@ export default function AnalyticsScreen() {
   // Vitals logs from Control Center
   const [glucoseLogs, setGlucoseLogs] = useState<{ value: number; timestamp?: string }[]>([]);
   const [bpLogs, setBpLogs] = useState<{ systolic: number; diastolic: number }[]>([]);
+  const [screenLimitMinutes, setScreenLimitMinutes] = useState<number>(240);
 
   // Google Gemini AI Synthesis states
   const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
@@ -188,16 +194,23 @@ export default function AnalyticsScreen() {
 
         // 5. Load vitals logs from storage (logged via Control Center HUD)
         try {
-          const gStr = await storage.getItem("lumen_blood_glucose_log");
+          const [gStr, bpStr, stDay, wbCfg] = await Promise.all([
+            storage.getItem("lumen_blood_glucose_log"),
+            storage.getItem("lumen_blood_pressure_log"),
+            getScreenTimeForDate(targetDate).catch(() => null),
+            getWellbeingConfig().catch(() => null),
+          ]);
           if (gStr) {
             const parsed = JSON.parse(gStr);
             if (Array.isArray(parsed)) setGlucoseLogs(parsed);
           }
-          const bpStr = await storage.getItem("lumen_blood_pressure_log");
           if (bpStr) {
             const parsed = JSON.parse(bpStr);
             if (Array.isArray(parsed)) setBpLogs(parsed);
           }
+          const resolvedLimit =
+            (stDay && stDay.screenMinutes > 0 ? stDay.limitMinutes : wbCfg?.dailyLimitMinutes) || 240;
+          setScreenLimitMinutes(resolvedLimit);
         } catch {}
 
         // 6. Asynchronously trigger Google Gemini AI clinical synthesis
@@ -1179,7 +1192,7 @@ export default function AnalyticsScreen() {
                     </View>
                     <View style={styles.biometricStatItem}>
                       <Text style={styles.biometricStatLabel}>Daily Target Limit</Text>
-                      <Text style={styles.biometricStatValue}>180 mins</Text>
+                      <Text style={styles.biometricStatValue}>{screenLimitMinutes} mins</Text>
                     </View>
                     <View style={styles.biometricStatItem}>
                       <Text style={styles.biometricStatLabel}>Neuro-Load Status</Text>
@@ -1188,11 +1201,11 @@ export default function AnalyticsScreen() {
                           styles.biometricStatValue,
                           {
                             fontSize: 11,
-                            color: (selectedRecord?.screenMinutes || 0) <= 180 ? "#047857" : "#dc2626",
+                            color: (selectedRecord?.screenMinutes || 0) <= screenLimitMinutes ? "#047857" : "#dc2626",
                           },
                         ]}
                       >
-                        {(selectedRecord?.screenMinutes || 0) <= 180 ? "Optimal Focus" : "Elevated Exposure"}
+                        {(selectedRecord?.screenMinutes || 0) <= screenLimitMinutes ? "Optimal Focus" : "Elevated Exposure"}
                       </Text>
                     </View>
                   </View>
