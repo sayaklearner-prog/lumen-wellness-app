@@ -33,6 +33,7 @@ import THEME from "@/constants/theme";
 import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import * as Haptics from "expo-haptics";
 import { FadeGlideView } from "@/components/motion/FadeGlideView";
+import { PressableScale } from "@/components/motion/PressableScale";
 import { AnimatedProgressCircle } from "@/components/HealthRings";
 import { useIsFocused } from "@react-navigation/native";
 
@@ -484,28 +485,29 @@ export default function ActivityScreen() {
     return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
   };
 
-  // Apple Watch 3-Ring SVG calculations
-  const ringSize = 130;
+  // Precision Watch 3-Ring Dial geometry
+  const ringSize = 144;
   const strokeWidth = 9;
   const center = ringSize / 2;
 
-  // Outer Ring: Calories (Red/Rose)
-  const r1 = 52;
-  const c1 = 2 * Math.PI * r1;
+  // Outer Ring: Move Calories (Rose)
+  const r1 = 58;
   const p1 = Math.min(1.0, totalActiveCaloriesBurned / 650);
-  const strokeDashoffset1 = c1 - p1 * c1;
 
-  // Middle Ring: Steps/Reps (Emerald)
-  const r2 = 38;
-  const c2 = 2 * Math.PI * r2;
+  // Middle Ring: Daily Steps (Emerald)
+  const r2 = 45;
   const p2 = Math.min(1.0, stepsToday / 9000);
-  const strokeDashoffset2 = c2 - p2 * c2;
 
   // Inner Ring: Active Minutes (Cyan)
-  const r3 = 24;
-  const c3 = 2 * Math.PI * r3;
+  const r3 = 32;
   const p3 = Math.min(1.0, totalActiveMinutes / 30);
-  const strokeDashoffset3 = c3 - p3 * c3;
+
+  const displayedBurn = watchMetrics.isActive
+    ? watchMetrics.activeCalories
+    : stepsCaloriesBurned;
+  const displayedDistance = watchMetrics.isActive
+    ? watchMetrics.distanceKm
+    : (stepsToday * 0.00075).toFixed(2);
 
   return (
     <View style={styles.container}>
@@ -544,7 +546,7 @@ export default function ActivityScreen() {
               setActiveMainTab("watch");
             }}
           >
-            <Watch size={14} color={activeMainTab === "watch" ? "#10b981" : "#64748b"} />
+            <Watch size={12} color={activeMainTab === "watch" ? "#10b981" : "#94a3b8"} />
             <Text style={[styles.tabText, activeMainTab === "watch" && styles.tabTextActive]} numberOfLines={1}>
               Watch
             </Text>
@@ -559,7 +561,7 @@ export default function ActivityScreen() {
               setActiveMainTab("wearable");
             }}
           >
-            <Bluetooth size={14} color={activeMainTab === "wearable" ? "#10b981" : "#64748b"} />
+            <Bluetooth size={12} color={activeMainTab === "wearable" ? "#10b981" : "#94a3b8"} />
             <Text style={[styles.tabText, activeMainTab === "wearable" && styles.tabTextActive]} numberOfLines={1}>
               Wearables
             </Text>
@@ -577,7 +579,7 @@ export default function ActivityScreen() {
               setActiveMainTab("catalog");
             }}
           >
-            <Dumbbell size={14} color={activeMainTab === "catalog" ? "#10b981" : "#64748b"} />
+            <Dumbbell size={12} color={activeMainTab === "catalog" ? "#10b981" : "#94a3b8"} />
             <Text style={[styles.tabText, activeMainTab === "catalog" && styles.tabTextActive]} numberOfLines={1}>
               Catalog
             </Text>
@@ -592,7 +594,7 @@ export default function ActivityScreen() {
               setActiveMainTab("strain");
             }}
           >
-            <Gauge size={14} color={activeMainTab === "strain" ? "#10b981" : "#64748b"} />
+            <Gauge size={12} color={activeMainTab === "strain" ? "#10b981" : "#94a3b8"} />
             <Text style={[styles.tabText, activeMainTab === "strain" && styles.tabTextActive]} numberOfLines={1}>
               Strain
             </Text>
@@ -644,26 +646,47 @@ export default function ActivityScreen() {
               </View>
             )}
 
-            {/* Live Watch Telemetry Banner & Triple Rings */}
+            {/* Live Watch Telemetry Banner & Triple Rings (Obsidian Biometric Watch Face) */}
             <View style={styles.watchHudCard}>
+              <View style={styles.watchTopGlowBar} />
+
               <View style={styles.watchHeaderRow}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0, marginRight: 8 }}>
-                  <Watch size={20} color="#10b981" />
-                  <Text style={styles.watchHudTitle} numberOfLines={1}>Lumen Bio-Watch HUD</Text>
+                <View style={styles.watchBrandRow}>
+                  <View style={styles.watchCrownBadge}>
+                    <Watch size={17} color="#10b981" />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.watchHudTitle} numberOfLines={1}>Lumen Bio-Watch</Text>
+                    <Text style={styles.watchHudSub} numberOfLines={1}>50Hz Tri-Axis Fusion</Text>
+                  </View>
                 </View>
-                <View style={[styles.sensorStatusBadge, { flexShrink: 0 }]}>
-                  <View style={[styles.livePulseDot, watchMetrics.isActive && { backgroundColor: "#10b981" }]} />
-                  <Text style={styles.sensorStatusText} numberOfLines={1}>
-                    {watchMetrics.sensorState === "hardware_active" ? "ACCEL+GYRO HW" : 
-                     watchMetrics.sensorState === "simulated" ? "SIMULATION ACTIVE" : "SENSORS READY"}
+                <View style={[styles.sensorStatusBadge, isWearableActive && styles.sensorStatusBadgeBle]}>
+                  <View
+                    style={[
+                      styles.livePulseDot,
+                      watchMetrics.sensorState !== "standby" && { backgroundColor: "#10b981" },
+                      isWearableActive && { backgroundColor: "#38bdf8" },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.sensorStatusText,
+                      isWearableActive && { color: "#38bdf8" },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {watchMetrics.sensorState === "hardware_active"
+                      ? "HW ACTIVE"
+                      : watchMetrics.sensorState === "simulated"
+                        ? "SIMULATED"
+                        : "STANDBY"}
                   </Text>
                 </View>
               </View>
 
-              {/* Central Rings & Big Metric Dial */}
+              {/* Central Precision Dial & Chronometer */}
               <View style={styles.ringsRow}>
-                {/* SVG 3-Concentric Fitness Rings */}
-                <View style={{ width: ringSize, height: ringSize, position: "relative" }}>
+                <View style={styles.dialContainer}>
                   <Svg width={ringSize} height={ringSize}>
                     <Defs>
                       <LinearGradient id="calGrad" x1="0" y1="0" x2="1" y2="1">
@@ -680,12 +703,23 @@ export default function ActivityScreen() {
                       </LinearGradient>
                     </Defs>
 
-                    {/* Background track rings */}
-                    <Circle cx={center} cy={center} r={r1} stroke="#1e293b" strokeWidth={strokeWidth} fill="none" opacity={0.3} />
-                    <Circle cx={center} cy={center} r={r2} stroke="#1e293b" strokeWidth={strokeWidth} fill="none" opacity={0.3} />
-                    <Circle cx={center} cy={center} r={r3} stroke="#1e293b" strokeWidth={strokeWidth} fill="none" opacity={0.3} />
+                    {/* Outer chronograph hairline ticks */}
+                    <Circle
+                      cx={center}
+                      cy={center}
+                      r={68}
+                      stroke="rgba(16, 185, 129, 0.22)"
+                      strokeWidth={1.5}
+                      strokeDasharray="1.5 6"
+                      fill="none"
+                    />
 
-                    {/* Progress Rings with 0ms / 150ms / 300ms staggered cascade */}
+                    {/* Color-tinted dark OLED tracks */}
+                    <Circle cx={center} cy={center} r={r1} stroke="rgba(244, 63, 94, 0.16)" strokeWidth={strokeWidth} fill="none" />
+                    <Circle cx={center} cy={center} r={r2} stroke="rgba(16, 185, 129, 0.16)" strokeWidth={strokeWidth} fill="none" />
+                    <Circle cx={center} cy={center} r={r3} stroke="rgba(6, 182, 212, 0.16)" strokeWidth={strokeWidth} fill="none" />
+
+                    {/* Staggered 0ms / 150ms / 300ms animated rings */}
                     <AnimatedProgressCircle
                       cx={center}
                       cy={center}
@@ -721,146 +755,206 @@ export default function ActivityScreen() {
                     />
                   </Svg>
                   <View style={styles.ringsCenterIcon}>
-                    <Activity size={18} color="#10b981" />
+                    <Activity size={17} color="#34d399" />
+                    <Text style={styles.dialCenterPct}>
+                      {Math.round(((p1 + p2 + p3) / 3) * 100)}%
+                    </Text>
                   </View>
                 </View>
 
-                {/* Big Chronometer & Live Primary Metric */}
-                <View style={[styles.watchMainMetricsCol, { minWidth: 0 }]}>
-                  <Text style={styles.watchTimerText} numberOfLines={1}>
-                    {watchMetrics.isActive ? formatTime(watchMetrics.elapsedSeconds) : "LIVE"}
-                  </Text>
-                  <Text
+                {/* Chronometer & Ring Breakdown */}
+                <View style={styles.watchMainMetricsCol}>
+                  <View
                     style={[
-                      styles.watchStatusPill, 
-                      isWearableActive && { backgroundColor: "rgba(56, 189, 248, 0.2)", borderColor: "rgba(56, 189, 248, 0.4)", color: "#38bdf8" },
-                      !bgTrackingInfo.hasPermission && { backgroundColor: "rgba(245, 158, 11, 0.2)", borderColor: "rgba(245, 158, 11, 0.4)", color: "#fbbf24" }
+                      styles.watchModePill,
+                      isWearableActive && { backgroundColor: "rgba(56, 189, 248, 0.12)", borderColor: "rgba(56, 189, 248, 0.35)" },
+                      !bgTrackingInfo.hasPermission && { backgroundColor: "rgba(245, 158, 11, 0.12)", borderColor: "rgba(245, 158, 11, 0.35)" },
                     ]}
-                    numberOfLines={2}
                   >
-                    {isWearableActive
-                      ? `⌚ WEARABLE EXTRACT (${connectedDevice?.name || "DEVICE"})`
-                      : !bgTrackingInfo.hasPermission
-                        ? "⚠️ PERMISSION NEEDED"
-                        : watchMetrics.detectedActivity === "running"
-                          ? "🏃 OUTDOOR RUNNING"
-                          : watchMetrics.detectedActivity === "walking"
-                            ? "🚶 OUTDOOR WALKING"
-                            : "● 24/7 TRACKING ACTIVE"}
-                  </Text>
+                    <View
+                      style={[
+                        styles.watchModeDot,
+                        isWearableActive && { backgroundColor: "#38bdf8" },
+                        !bgTrackingInfo.hasPermission && { backgroundColor: "#fbbf24" },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.watchStatusPill,
+                        isWearableActive && { color: "#38bdf8" },
+                        !bgTrackingInfo.hasPermission && { color: "#fbbf24" },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {isWearableActive
+                        ? `BLE • ${connectedDevice?.name || "WEARABLE"}`
+                        : !bgTrackingInfo.hasPermission
+                          ? "PERMISSION NEEDED"
+                          : watchMetrics.detectedActivity === "running"
+                            ? "OUTDOOR RUN"
+                            : watchMetrics.detectedActivity === "walking"
+                              ? "OUTDOOR WALK"
+                              : "24/7 LIVE TRACKING"}
+                    </Text>
+                  </View>
 
-                  {/* Dynamic primary counter based on workout mode */}
                   <View style={styles.primaryMetricBox}>
-                    <Text style={styles.primaryMetricVal} numberOfLines={1}>
-                      {stepsToday.toLocaleString()}
-                    </Text>
+                    <View style={styles.primaryMetricTopRow}>
+                      <Text style={styles.primaryMetricVal} numberOfLines={1}>
+                        {watchMetrics.isActive
+                          ? formatTime(watchMetrics.elapsedSeconds)
+                          : stepsToday.toLocaleString()}
+                      </Text>
+                      <Text style={styles.primaryMetricTag}>
+                        {watchMetrics.isActive ? "SESSION" : "STEPS"}
+                      </Text>
+                    </View>
                     <Text style={styles.primaryMetricUnit} numberOfLines={1}>
-                      Daily Steps (24/7 Live)
+                      {watchMetrics.isActive
+                        ? `${stepsToday.toLocaleString()} daily steps`
+                        : `${Math.round(p2 * 100)}% of 9,000 goal`}
                     </Text>
+                  </View>
+
+                  {/* Compact Ring Key Readout */}
+                  <View style={styles.ringLegendList}>
+                    <View style={styles.ringLegendItem}>
+                      <View style={[styles.ringLegendDot, { backgroundColor: "#f43f5e" }]} />
+                      <Text style={styles.ringLegendText} numberOfLines={1}>
+                        Move <Text style={styles.ringLegendVal}>{totalActiveCaloriesBurned}</Text>/650
+                      </Text>
+                    </View>
+                    <View style={styles.ringLegendItem}>
+                      <View style={[styles.ringLegendDot, { backgroundColor: "#10b981" }]} />
+                      <Text style={styles.ringLegendText} numberOfLines={1}>
+                        Move Min <Text style={styles.ringLegendVal}>{totalActiveMinutes}</Text>/30m
+                      </Text>
+                    </View>
                   </View>
                 </View>
               </View>
 
-              {/* 4-Tile Secondary Biometric Telemetry Matrix */}
+              {/* 2x2 Equal-Height Obsidian Telemetry Matrix */}
               <View style={styles.telemetryGrid}>
-                {/* 1. Exertion Load & Intensity */}
                 <View style={styles.telemetryCell}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                    <Zap size={14} color="#10b981" />
-                    <Text style={styles.telemetryLabel}>Exertion Load</Text>
+                  <View style={styles.telemetryCellHeader}>
+                    <Zap size={13} color="#10b981" />
+                    <Text style={styles.telemetryLabel} numberOfLines={1}>Exertion</Text>
                   </View>
                   <Text style={styles.telemetryValue} numberOfLines={1}>
-                    {watchMetrics.cadenceSpm > 0 ? (
-                      watchMetrics.currentIntensity.toUpperCase()
-                    ) : (
-                      "REST"
-                    )}
+                    {watchMetrics.cadenceSpm > 0
+                      ? watchMetrics.currentIntensity.toUpperCase()
+                      : "REST"}
                   </Text>
-                  <View style={[styles.zoneBadge, { backgroundColor: getZoneColor(watchMetrics.heartRateZone) + "20" }]}>
+                  <View style={[styles.zoneBadge, { backgroundColor: getZoneColor(watchMetrics.heartRateZone) + "22" }]}>
                     <Text style={[styles.zoneBadgeText, { color: getZoneColor(watchMetrics.heartRateZone) }]} numberOfLines={1}>
                       {watchMetrics.cadenceSpm > 0
-                        ? `ZONE ${watchMetrics.heartRateZone} INTENSITY`
-                        : "STATIONARY • AT REST"}
+                        ? `ZONE ${watchMetrics.heartRateZone} LOAD`
+                        : "ZONE 1 • AT REST"}
                     </Text>
                   </View>
                 </View>
 
-                {/* 2. Active Calories Burned */}
                 <View style={styles.telemetryCell}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                    <Flame size={14} color="#f59e0b" />
-                    <Text style={styles.telemetryLabel}>Active Burn</Text>
+                  <View style={styles.telemetryCellHeader}>
+                    <Flame size={13} color="#f59e0b" />
+                    <Text style={styles.telemetryLabel} numberOfLines={1}>Active Burn</Text>
                   </View>
                   <Text style={styles.telemetryValue} numberOfLines={1}>
-                    {watchMetrics.isActive ? watchMetrics.activeCalories : stepsCaloriesBurned} <Text style={styles.telemetryUnit}>kcal</Text>
+                    {displayedBurn} <Text style={styles.telemetryUnit}>kcal</Text>
                   </Text>
                   <Text style={styles.telemetrySub} numberOfLines={1}>
-                    {watchMetrics.isActive ? `${watchMetrics.currentMet} METs power` : `${totalActiveCaloriesBurned} total day kcal`}
+                    {watchMetrics.isActive
+                      ? `${watchMetrics.currentMet} METs output`
+                      : `${totalActiveCaloriesBurned} kcal total today`}
                   </Text>
                 </View>
 
-                {/* 3. Cadence / Tempo */}
                 <View style={styles.telemetryCell}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                    <Footprints size={14} color="#10b981" />
-                    <Text style={styles.telemetryLabel}>Cadence / Tempo</Text>
+                  <View style={styles.telemetryCellHeader}>
+                    <Footprints size={13} color="#34d399" />
+                    <Text style={styles.telemetryLabel} numberOfLines={1}>Cadence</Text>
                   </View>
                   <Text style={styles.telemetryValue} numberOfLines={1}>
                     {watchMetrics.isActive && watchMetrics.mode === "strength_reps"
-                      ? `${watchMetrics.reps} reps`
-                      : `${watchMetrics.cadenceSpm}`} <Text style={styles.telemetryUnit}>SPM</Text>
-                  </Text>
-                  <Text style={styles.telemetrySub} numberOfLines={1}>Peak G: {watchMetrics.peakGForce}G</Text>
-                </View>
-
-                {/* 4. Distance & Pace */}
-                <View style={styles.telemetryCell}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                    <Compass size={14} color="#3b82f6" />
-                    <Text style={styles.telemetryLabel}>Distance & Pace</Text>
-                  </View>
-                  <Text style={styles.telemetryValue} numberOfLines={1}>
-                    {watchMetrics.isActive ? watchMetrics.distanceKm : (stepsToday * 0.00075).toFixed(2)} <Text style={styles.telemetryUnit}>km</Text>
+                      ? `${watchMetrics.reps}`
+                      : `${watchMetrics.cadenceSpm}`}{" "}
+                    <Text style={styles.telemetryUnit}>
+                      {watchMetrics.isActive && watchMetrics.mode === "strength_reps" ? "reps" : "SPM"}
+                    </Text>
                   </Text>
                   <Text style={styles.telemetrySub} numberOfLines={1}>
-                    {watchMetrics.isActive ? `${watchMetrics.paceMinKm} pace` : `${stepsToday > 0 ? "Continuous walk" : "Stationary"}`}
+                    Peak Force {watchMetrics.peakGForce}G
+                  </Text>
+                </View>
+
+                <View style={styles.telemetryCell}>
+                  <View style={styles.telemetryCellHeader}>
+                    <Compass size={13} color="#38bdf8" />
+                    <Text style={styles.telemetryLabel} numberOfLines={1}>Distance</Text>
+                  </View>
+                  <Text style={styles.telemetryValue} numberOfLines={1}>
+                    {displayedDistance} <Text style={styles.telemetryUnit}>km</Text>
+                  </Text>
+                  <Text style={styles.telemetrySub} numberOfLines={1}>
+                    {watchMetrics.isActive
+                      ? `${watchMetrics.paceMinKm} pace`
+                      : stepsToday > 0
+                        ? "Active stride"
+                        : "Stationary"}
                   </Text>
                 </View>
               </View>
 
-              {/* Real-Time Hardware Oscilloscope & Micro-Stream */}
+              {/* Sunken Hardware IMU Telemetry Strip */}
               <View style={styles.sensorStreamCard}>
                 <View style={styles.sensorStreamHeader}>
-                  <Text style={[styles.streamTitle, { flex: 1, minWidth: 0, marginRight: 8 }]} numberOfLines={1}>
-                    Hardware Sensor Micro-Stream (50Hz Sampling)
+                  <Text style={styles.streamTitle} numberOfLines={1}>
+                    IMU SENSOR TELEMETRY
                   </Text>
-                  <Text style={[styles.streamBadge, { flexShrink: 0 }]} numberOfLines={1}>ACCEL + GYRO ACTIVE</Text>
+                  <View style={styles.streamFreqPill}>
+                    <View style={styles.streamFreqDot} />
+                    <Text style={styles.streamBadge} numberOfLines={1}>
+                      50HZ • ACCEL + GYRO
+                    </Text>
+                  </View>
                 </View>
                 <View style={styles.streamReadoutRow}>
                   <View style={styles.streamAxisCol}>
-                    <Text style={styles.streamAxisLabel}>Accel X</Text>
-                    <Text style={styles.streamAxisVal}>{watchMetrics.accel.x > 0 ? `+${watchMetrics.accel.x}` : watchMetrics.accel.x}</Text>
+                    <Text style={styles.streamAxisLabel}>ACCEL X</Text>
+                    <Text style={styles.streamAxisVal}>
+                      {watchMetrics.accel.x > 0 ? `+${watchMetrics.accel.x}` : watchMetrics.accel.x}
+                    </Text>
                   </View>
+                  <View style={styles.streamAxisDivider} />
                   <View style={styles.streamAxisCol}>
-                    <Text style={styles.streamAxisLabel}>Accel Y</Text>
-                    <Text style={styles.streamAxisVal}>{watchMetrics.accel.y > 0 ? `+${watchMetrics.accel.y}` : watchMetrics.accel.y}</Text>
+                    <Text style={styles.streamAxisLabel}>ACCEL Y</Text>
+                    <Text style={styles.streamAxisVal}>
+                      {watchMetrics.accel.y > 0 ? `+${watchMetrics.accel.y}` : watchMetrics.accel.y}
+                    </Text>
                   </View>
+                  <View style={styles.streamAxisDivider} />
                   <View style={styles.streamAxisCol}>
-                    <Text style={styles.streamAxisLabel}>Accel Z</Text>
-                    <Text style={styles.streamAxisVal}>{watchMetrics.accel.z > 0 ? `+${watchMetrics.accel.z}` : watchMetrics.accel.z}</Text>
+                    <Text style={styles.streamAxisLabel}>ACCEL Z</Text>
+                    <Text style={styles.streamAxisVal}>
+                      {watchMetrics.accel.z > 0 ? `+${watchMetrics.accel.z}` : watchMetrics.accel.z}
+                    </Text>
                   </View>
+                  <View style={styles.streamAxisDivider} />
                   <View style={styles.streamAxisCol}>
-                    <Text style={styles.streamAxisLabel}>Gyro Rot</Text>
-                    <Text style={[styles.streamAxisVal, { color: "#38bdf8" }]}>{watchMetrics.gyro.angularRate} rad/s</Text>
+                    <Text style={styles.streamAxisLabel}>GYRO ROT</Text>
+                    <Text style={[styles.streamAxisVal, { color: "#38bdf8" }]}>
+                      {watchMetrics.gyro.angularRate} <Text style={styles.streamAxisUnit}>rad/s</Text>
+                    </Text>
                   </View>
                 </View>
               </View>
 
               {/* Autonomous Motion Auto-Detection Info Footer */}
               <View style={styles.autoMotionHintRow}>
-                <Sparkles size={14} color="#10b981" />
+                <Sparkles size={13} color="#10b981" />
                 <Text style={styles.autoMotionHintText}>
-                  Outdoor strides are tracked 24/7 in the background — even when the app is closed or screen is off.
+                  Hardware step tracking runs 24/7 automatically even while screen is locked.
                 </Text>
               </View>
             </View>
@@ -999,27 +1093,27 @@ export default function ActivityScreen() {
               {/* Treadmill Session Control Buttons */}
               <View style={styles.treadmillControlsRow}>
                 {!(watchMetrics.isActive && watchMetrics.mode === "treadmill") ? (
-                  <Pressable style={styles.startTreadmillBtn} onPress={handleStartTreadmill}>
+                  <PressableScale haptic="medium" style={styles.startTreadmillBtn} onPress={handleStartTreadmill}>
                     <Play size={18} color="#050b08" fill="#050b08" style={{ marginRight: 8 }} />
                     <Text style={styles.startTreadmillText}>START TREADMILL WORKOUT</Text>
-                  </Pressable>
+                  </PressableScale>
                 ) : (
                   <View style={{ flexDirection: "row", gap: 10, width: "100%" }}>
                     {watchMetrics.isPaused ? (
-                      <Pressable style={styles.resumeWorkoutBtn} onPress={resumeWorkout}>
+                      <PressableScale haptic="light" style={styles.resumeWorkoutBtn} onPress={resumeWorkout}>
                         <Play size={18} color="#050b08" fill="#050b08" style={{ marginRight: 6 }} />
                         <Text style={styles.controlBtnTextDark}>RESUME</Text>
-                      </Pressable>
+                      </PressableScale>
                     ) : (
-                      <Pressable style={styles.pauseWorkoutBtn} onPress={pauseWorkout}>
+                      <PressableScale haptic="light" style={styles.pauseWorkoutBtn} onPress={pauseWorkout}>
                         <Pause size={18} color="#f8fafc" style={{ marginRight: 6 }} />
                         <Text style={styles.controlBtnTextLight}>PAUSE</Text>
-                      </Pressable>
+                      </PressableScale>
                     )}
-                    <Pressable style={styles.finishWorkoutBtn} onPress={handleFinishWatch}>
+                    <PressableScale haptic="medium" style={styles.finishWorkoutBtn} onPress={handleFinishWatch}>
                       <Square size={16} color="#050b08" fill="#050b08" style={{ marginRight: 6 }} />
                       <Text style={styles.controlBtnTextDark}>FINISH & SAVE</Text>
-                    </Pressable>
+                    </PressableScale>
                   </View>
                 )}
               </View>
@@ -1876,12 +1970,12 @@ const styles = StyleSheet.create({
   // Tab Bar Switcher
   tabBar: {
     flexDirection: "row",
-    backgroundColor: "rgba(11, 22, 19, 0.6)",
+    backgroundColor: "rgba(9, 20, 16, 0.86)",
     borderRadius: 20,
     padding: 4,
     marginTop: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(16, 185, 129, 0.22)",
   },
   tabItem: {
     flex: 1,
@@ -1889,25 +1983,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 8,
-    borderRadius: 10,
-    gap: 6,
+    paddingHorizontal: 3,
+    borderRadius: 16,
+    gap: 4,
   },
   tabItemActive: {
     backgroundColor: "#ffffff",
     borderRadius: 16,
-    shadowColor: "#000",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
+    shadowOpacity: 0.22,
+    shadowRadius: 6,
     elevation: 3,
   },
   tabText: {
     color: THEME.colors.textOnDarkSecondary,
-    fontSize: 12,
+    fontSize: 10.5,
     fontWeight: "700",
+    letterSpacing: -0.15,
   },
   tabTextActive: {
-    color: "#0e1c18",
+    color: "#091611",
     fontWeight: "900",
   },
   scrollContent: {
@@ -1915,52 +2011,108 @@ const styles = StyleSheet.create({
     paddingBottom: 150, // Generous clearance so the floating capsule tab bar never covers content
   },
   // ==========================================
-  // FITNESS WATCH HUD STYLES
+  // FITNESS WATCH HUD STYLES (OBSIDIAN BIO-WATCH)
   // ==========================================
   watchHudCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "#07130f",
+    borderRadius: 26,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(16, 185, 129, 0.28)",
     padding: 18,
     gap: 16,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.35,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  watchTopGlowBar: {
+    position: "absolute",
+    top: 0,
+    left: 28,
+    right: 28,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: "rgba(16, 185, 129, 0.55)",
   },
   watchHeaderRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 10,
+  },
+  watchBrandRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  watchCrownBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: "rgba(16, 185, 129, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   watchHudTitle: {
-    color: THEME.colors.cardTextPrimary,
-    fontSize: 16,
+    color: "#f8fafc",
+    fontSize: 15,
     fontWeight: "900",
+    letterSpacing: -0.2,
+  },
+  watchHudSub: {
+    color: "#94a3b8",
+    fontSize: 10.5,
+    fontWeight: "600",
+    marginTop: 1,
   },
   sensorStatusBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "rgba(16, 185, 129, 0.1)",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.2)",
+    borderColor: "rgba(16, 185, 129, 0.3)",
+    flexShrink: 0,
+  },
+  sensorStatusBadgeBle: {
+    backgroundColor: "rgba(56, 189, 248, 0.12)",
+    borderColor: "rgba(56, 189, 248, 0.3)",
   },
   livePulseDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#64748b",
+    backgroundColor: "#94a3b8",
   },
   sensorStatusText: {
-    color: THEME.colors.cardTextSecondary,
-    fontSize: 9,
+    color: "#34d399",
+    fontSize: 9.5,
     fontWeight: "900",
+    letterSpacing: 0.4,
   },
   ringsRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 16,
+    gap: 14,
+  },
+  dialContainer: {
+    width: 144,
+    height: 144,
+    borderRadius: 72,
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   ringsCenterIcon: {
     position: "absolute",
@@ -1970,43 +2122,106 @@ const styles = StyleSheet.create({
     bottom: 0,
     alignItems: "center",
     justifyContent: "center",
+    gap: 1,
+  },
+  dialCenterPct: {
+    color: "#cbd5e1",
+    fontSize: 10,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
   },
   watchMainMetricsCol: {
     flex: 1,
-    gap: 4,
+    minWidth: 0,
+    gap: 8,
+  },
+  watchModePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 5,
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.28)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  watchModeDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: "#10b981",
   },
   watchTimerText: {
-    color: THEME.colors.cardTextPrimary,
+    color: "#f8fafc",
     fontSize: 26,
     fontWeight: "900",
     letterSpacing: 0.5,
     fontVariant: ["tabular-nums"],
   },
   watchStatusPill: {
-    color: "#10b981",
-    fontSize: 10,
+    color: "#34d399",
+    fontSize: 9.5,
     fontWeight: "800",
     letterSpacing: 0.5,
   },
   primaryMetricBox: {
-    marginTop: 6,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(200, 218, 210, 0.14)",
+  },
+  primaryMetricTopRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    gap: 6,
   },
   primaryMetricVal: {
-    color: THEME.colors.cardTextPrimary,
-    fontSize: 22,
+    color: "#ffffff",
+    fontSize: 26,
     fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -0.5,
+  },
+  primaryMetricTag: {
+    color: "#10b981",
+    fontSize: 9.5,
+    fontWeight: "900",
+    letterSpacing: 0.7,
   },
   primaryMetricUnit: {
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     fontSize: 11,
     fontWeight: "600",
-    textTransform: "uppercase",
+    marginTop: 2,
+  },
+  ringLegendList: {
+    gap: 4,
+    paddingLeft: 2,
+  },
+  ringLegendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  ringLegendDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  ringLegendText: {
+    color: "#94a3b8",
+    fontSize: 10.5,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  ringLegendVal: {
+    color: "#f8fafc",
+    fontWeight: "800",
   },
   // Telemetry 4-cell Grid
   telemetryGrid: {
@@ -2015,89 +2230,127 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   telemetryCell: {
-    flex: 1,
-    minWidth: "46%",
-    backgroundColor: "#ffffff",
-    borderRadius: 14,
+    width: "48%",
+    flexGrow: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+    borderRadius: 16,
     padding: 12,
-    gap: 4,
+    gap: 5,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(200, 218, 210, 0.12)",
+  },
+  telemetryCellHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   telemetryLabel: {
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     fontSize: 11,
-    fontWeight: "600",
+    fontWeight: "700",
   },
   telemetryValue: {
-    color: THEME.colors.cardTextPrimary,
-    fontSize: 18,
+    color: "#f8fafc",
+    fontSize: 19,
     fontWeight: "900",
+    fontVariant: ["tabular-nums"],
   },
   telemetryUnit: {
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     fontSize: 12,
     fontWeight: "600",
   },
   telemetrySub: {
-    color: "#64748b",
-    fontSize: 10,
+    color: "#94a3b8",
+    fontSize: 10.5,
     fontWeight: "500",
   },
   zoneBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     borderRadius: 6,
     alignSelf: "flex-start",
-    marginTop: 2,
+    marginTop: 1,
   },
   zoneBadgeText: {
     fontSize: 9,
-    fontWeight: "bold",
+    fontWeight: "800",
+    letterSpacing: 0.3,
   },
   // Sensor Oscilloscope
   sensorStreamCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "rgba(3, 8, 6, 0.72)",
+    borderRadius: 16,
     padding: 12,
-    gap: 8,
+    gap: 10,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(16, 185, 129, 0.18)",
   },
   sensorStreamHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
   },
   streamTitle: {
-    color: THEME.colors.cardTextPrimary,
+    color: "#94a3b8",
     fontSize: 10,
-    fontWeight: "bold",
-    textTransform: "uppercase",
+    fontWeight: "800",
+    letterSpacing: 0.7,
+    flex: 1,
+  },
+  streamFreqPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  streamFreqDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: "#10b981",
   },
   streamBadge: {
-    color: "#10b981",
-    fontSize: 8,
+    color: "#34d399",
+    fontSize: 8.5,
     fontWeight: "900",
+    letterSpacing: 0.4,
   },
   streamReadoutRow: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
   },
   streamAxisCol: {
+    flex: 1,
     alignItems: "center",
-    gap: 2,
+    gap: 3,
+  },
+  streamAxisDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
   },
   streamAxisLabel: {
-    color: "#475569",
-    fontSize: 9,
-    fontWeight: "600",
+    color: "#64748b",
+    fontSize: 8.5,
+    fontWeight: "700",
+    letterSpacing: 0.4,
   },
   streamAxisVal: {
-    color: THEME.colors.cardTextPrimary,
-    fontSize: 12,
-    fontWeight: "bold",
+    color: "#f8fafc",
+    fontSize: 12.5,
+    fontWeight: "800",
     fontVariant: ["tabular-nums"],
+  },
+  streamAxisUnit: {
+    color: "#94a3b8",
+    fontSize: 9.5,
+    fontWeight: "600",
   },
   // Controls
   controlsRow: {
@@ -2241,12 +2494,12 @@ const styles = StyleSheet.create({
   },
   // All-Day Pedometer Card
   allDayStepCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "#0a1713",
+    borderRadius: 22,
     padding: 16,
     gap: 10,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(16, 185, 129, 0.22)",
   },
   pedometerIconBox: {
     width: 38,
@@ -2257,33 +2510,35 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   allDayStepsLabel: {
-    color: THEME.colors.cardTextSecondary,
+    color: "#f8fafc",
     fontSize: 13,
-    fontWeight: "bold",
+    fontWeight: "800",
   },
   allDayStepsSub: {
-    color: "#64748b",
-    fontSize: 10,
+    color: "#94a3b8",
+    fontSize: 10.5,
   },
   allDayStepsVal: {
-    color: THEME.colors.cardTextPrimary,
+    color: "#ffffff",
     fontSize: 20,
     fontWeight: "900",
+    fontVariant: ["tabular-nums"],
   },
   pedometerProgressBar: {
     height: 8,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 4,
     overflow: "hidden",
   },
   pedometerProgressFill: {
     height: "100%",
-    backgroundColor: THEME.colors.accentOrange,
+    backgroundColor: "#10b981",
     borderRadius: 4,
   },
   pedometerFootnote: {
-    color: THEME.colors.cardTextSecondary,
-    fontSize: 10,
+    color: "#94a3b8",
+    fontSize: 10.5,
+    fontWeight: "600",
   },
   // ==========================================
   // MANUAL LOGGING & CATALOG STYLES (Preserved)
@@ -3323,11 +3578,11 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   sourceControlCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "#0a1713",
+    borderRadius: 22,
     padding: 16,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(16, 185, 129, 0.22)",
     gap: 12,
   },
   sourceControlHeader: {
@@ -3349,32 +3604,32 @@ const styles = StyleSheet.create({
   sourceControlTitle: {
     fontSize: 14,
     fontWeight: "800",
-    color: THEME.colors.cardTextPrimary,
+    color: "#f8fafc",
   },
   sourceControlStatus: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#10b981",
+    color: "#34d399",
     marginTop: 2,
   },
   sourceSwitchRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "rgba(0, 0, 0, 0.2)",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     padding: 12,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.05)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   sourceSwitchLabel: {
     fontSize: 13,
     fontWeight: "700",
-    color: THEME.colors.cardTextPrimary,
+    color: "#f8fafc",
   },
   sourceSwitchDesc: {
     fontSize: 11,
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     marginTop: 3,
     lineHeight: 15,
   },
@@ -3406,35 +3661,37 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#64748b",
+    backgroundColor: "#94a3b8",
   },
   sourceMiniText: {
     fontSize: 10,
     fontWeight: "700",
-    color: "#64748b",
+    color: "#94a3b8",
   },
   autoMotionHintRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 7,
     backgroundColor: "rgba(16, 185, 129, 0.08)",
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
-    marginTop: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.15)",
   },
   autoMotionHintText: {
-    fontSize: 11,
-    color: "#94a3b8",
-    fontWeight: "600",
+    fontSize: 10.5,
+    color: "#cbd5e1",
+    fontWeight: "500",
     flex: 1,
+    lineHeight: 14,
   },
   treadmillCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "#0a1713",
+    borderRadius: 22,
     padding: 16,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(16, 185, 129, 0.22)",
     gap: 12,
   },
   treadmillHeader: {
@@ -3453,11 +3710,11 @@ const styles = StyleSheet.create({
   treadmillTitle: {
     fontSize: 15,
     fontWeight: "800",
-    color: THEME.colors.cardTextPrimary,
+    color: "#f8fafc",
   },
   treadmillSub: {
     fontSize: 11,
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     marginTop: 2,
   },
   indoorBadge: {
@@ -3521,19 +3778,22 @@ const styles = StyleSheet.create({
   },
   treadmillMetricCell: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderRadius: 10,
     padding: 8,
     alignItems: "center",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   treadmillMetricVal: {
     fontSize: 14,
     fontWeight: "800",
-    color: THEME.colors.cardTextPrimary,
+    color: "#f8fafc",
+    fontVariant: ["tabular-nums"],
   },
   treadmillMetricLabel: {
     fontSize: 9,
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     marginTop: 2,
     fontWeight: "600",
   },
