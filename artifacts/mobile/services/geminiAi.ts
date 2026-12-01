@@ -1,5 +1,12 @@
 import { storage } from "./storage";
-import { getKV, setKV, DailyHealthRecord } from "./db";
+import {
+  getKV,
+  setKV,
+  DailyHealthRecord,
+  PlannerTaskRecord,
+  CachedGcalEventRecord,
+  ProfileRecord,
+} from "./db";
 import { HealthContextModel } from "./coachMemory";
 import {
   MonthlyHealthSummary,
@@ -1353,4 +1360,269 @@ Provide an elite clinical bio-intelligence synthesis strictly in JSON format mat
   const fallback = generateThreePillarAiInsights(record, monthlySummary);
   fallback.isAiGenerated = false;
   return fallback;
+}
+
+// ============================================================================
+// LUMEN AI DAILY SCHEDULE & BIO-ENERGY ORGANIZER
+// ============================================================================
+
+export interface AiScheduleSuggestion {
+  taskId: string;
+  title: string;
+  suggestedTime: string; // "HH:mm"
+  durationMinutes: number;
+  reason: string;
+}
+
+export interface AiDayPlanResult {
+  focusNote: string;
+  readinessSummary: string;
+  suggestions: AiScheduleSuggestion[];
+  isAiGenerated: boolean;
+}
+
+function timeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function minutesToTime(totalMin: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 50, totalMin));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function buildHeuristicDayPlan(params: {
+  dateKey: string;
+  tasks: PlannerTaskRecord[];
+  busyEvents: CachedGcalEventRecord[];
+  healthRecord?: DailyHealthRecord | null;
+}): AiDayPlanResult {
+  const pendingTasks = params.tasks.filter((t) => !t.completed);
+  const occupied: Array<{ start: number; end: number }> = [];
+
+  for (const ev of params.busyEvents) {
+    if (ev.isAllDay || ev.isLumenDigest) continue;
+    const s = new Date(ev.startIso);
+    const e = new Date(ev.endIso);
+    if (!isNaN(s.getTime()) && !isNaN(e.getTime())) {
+      occupied.push({
+        start: s.getHours() * 60 + s.getMinutes(),
+        end: e.getHours() * 60 + e.getMinutes(),
+      });
+    }
+  }
+
+  for (const t of params.tasks) {
+    if (t.startTime && t.completed) {
+      const s = timeToMinutes(t.startTime);
+      occupied.push({ start: s, end: s + (t.durationMinutes || 30) });
+    }
+  }
+
+  const sleepH = params.healthRecord?.sleepHours || 0;
+  const startMinute = sleepH > 0 && sleepH < 6 ? 9 * 60 : 8 * 60;
+  const sortedPending = [...pendingTasks].sort((a, b) => {
+    const rank = { high: 0, medium: 1, low: 2 };
+    return rank[a.priority] - rank[b.priority];
+  });
+
+  const suggestions: AiScheduleSuggestion[] = [];
+  let cursor = startMinute;
+
+  for (const task of sortedPending) {
+    const dur = Math.max(15, task.durationMinutes || 30);
+    // Walk forward in 15-minute increments to find an open slot before 21:30
+    let placedAt: number | null = null;
+    let probe = task.category === "mindfulness" ? Math.max(cursor, 17 * 60) : cursor;
+
+    while (probe + dur <= 21 * 60 + 30) {
+      const clash = occupied.some((o) => probe < o.end && probe + dur > o.start);
+      if (!clash) {
+        placedAt = probe;
+        occupied.push({ start: probe, end: probe + dur });
+        cursor = probe + dur + 15;
+        break;
+      }
+      probe += 15;
+    }
+
+    if (placedAt !== null) {
+      const reasonMap: Record<string, string> = {
+        work: "Open deep-work focus block clear of calendar conflicts.",
+        fitness: "Metabolic movement window paced cleanly between commitments.",
+        nutrition: "Scheduled meal/prep anchor to stabilize daily energy.",
+        mindfulness: "Afternoon/evening recovery block to regulate nervous system tone.",
+        health: "Optimal bio-routine gap aligned with daily targets.",
+        personal: "Balanced open slot keeping transition buffers intact.",
+      };
+      suggestions.push({
+        taskId: task.id,
+        title: task.title,
+        suggestedTime: minutesToTime(placedAt),
+        durationMinutes: dur,
+        reason: reasonMap[task.category] || "Optimal open time block between events.",
+      });
+    }
+  }
+
+  const readinessSummary =
+    sleepH > 0 && sleepH < 6
+      ? `Logged ${sleepH.toFixed(1)}h sleep — buffered start at 09:00 with pacing breaks.`
+      : params.healthRecord?.overallScore
+      ? `Wellness score ${params.healthRecord.overallScore.toFixed(1)}/10 — aligned peak priorities cleanly around calendar events.`
+      : "Balanced schedule mapped around your open calendar windows.";
+
+  return {
+    focusNote:
+      suggestions.length > 0
+        ? `Organized ${suggestions.length} pending task${suggestions.length === 1 ? "" : "s"} into conflict-free blocks.`
+        : "No pending tasks left to schedule for this date.",
+    readinessSummary,
+    suggestions,
+    isAiGenerated: false,
+  };
+}
+
+/**
+ * Uses Gemini AI (with deterministic gap-finder fallback) to organize pending
+ * daily tasks into open Google Calendar windows tailored to sleep & biometrics.
+ */
+export async function organizeDailyScheduleWithGemini(params: {
+  dateKey: string;
+  tasks: PlannerTaskRecord[];
+  busyEvents: CachedGcalEventRecord[];
+  healthRecord?: DailyHealthRecord | null;
+  profile?: ProfileRecord | null;
+}): Promise<AiDayPlanResult> {
+  const pendingTasks = params.tasks.filter((t) => !t.completed);
+  if (pendingTasks.length === 0) {
+    return buildHeuristicDayPlan(params);
+  }
+
+  const apiKey = await getGeminiApiKey();
+  if (!apiKey || !isValidGeminiApiKey(apiKey)) {
+    return buildHeuristicDayPlan(params);
+  }
+
+  const busySummary = params.busyEvents
+    .filter((e) => !e.isAllDay && !e.isLumenDigest)
+    .map((e) => {
+      const s = new Date(e.startIso);
+      const en = new Date(e.endIso);
+      const startLabel = isNaN(s.getTime()) ? e.startIso : `${pad2Time(s.getHours())}:${pad2Time(s.getMinutes())}`;
+      const endLabel = isNaN(en.getTime()) ? e.endIso : `${pad2Time(en.getHours())}:${pad2Time(en.getMinutes())}`;
+      return `- ${startLabel}–${endLabel}: ${e.summary}`;
+    })
+    .join("\n") || "No timed meetings blocking today.";
+
+  const tasksList = pendingTasks
+    .map(
+      (t) =>
+        `- id="${t.id}" title="${t.title}" category=${t.category} priority=${t.priority} durationMinutes=${t.durationMinutes} currentTime=${t.startTime || "unscheduled"}`
+    )
+    .join("\n");
+
+  const rec = params.healthRecord;
+  const bioLine = rec
+    ? `Wellness ${rec.overallScore}/10, Sleep ${rec.sleepHours}h (${rec.sleepQuality || "Normal"}), Steps ${rec.steps}/${params.profile?.dailyStepsTarget || 9000}, Nutrition ${rec.nutritionScore}/10`
+    : "No biometric logs yet today.";
+
+  const prompt = `You are Lumen OS Bio-Productivity Scheduler.
+Organize the user's pending tasks for ${params.dateKey} into conflict-free 24h HH:mm time slots (between 07:30 and 21:30) around their busy calendar meetings, optimized for human circadian energy and biometrics.
+
+BIOMETRICS:
+${bioLine}
+
+BUSY CALENDAR WINDOWS (DO NOT OVERLAP):
+${busySummary}
+
+PENDING TASKS TO SCHEDULE:
+${tasksList}
+
+Return STRICT JSON matching this exact schema:
+{
+  "focusNote": "1 concise sentence summarizing the day strategy",
+  "readinessSummary": "1 concise sentence connecting schedule pacing to their sleep/wellness state",
+  "suggestions": [
+    {
+      "taskId": "exact id from input",
+      "title": "exact task title",
+      "suggestedTime": "HH:mm",
+      "durationMinutes": 30,
+      "reason": "Brief 8-12 word physiological/schedule rationale"
+    }
+  ]
+}`;
+
+  const endpoints = getEndpointsToAttempt();
+  for (const ep of endpoints) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/${ep.version}/models/${ep.model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const generationConfig: Record<string, any> = {
+        temperature: 0.25,
+        maxOutputTokens: 900,
+      };
+      if (ep.version === "v1beta") {
+        generationConfig.responseMimeType = "application/json";
+      }
+
+      const response = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig,
+          }),
+        },
+        8000
+      );
+
+      if (!response.ok) continue;
+      const data = await response.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) continue;
+
+      setCachedWorkingEndpoint(ep);
+      const parsed = extractJsonFromText(rawText);
+      if (parsed && Array.isArray(parsed.suggestions) && parsed.suggestions.length > 0) {
+        const validIds = new Set(pendingTasks.map((t) => t.id));
+        const normalized: AiScheduleSuggestion[] = parsed.suggestions
+          .filter((s: any) => s && validIds.has(s.taskId) && /^\d{2}:\d{2}$/.test(String(s.suggestedTime || "")))
+          .map((s: any) => {
+            const orig = pendingTasks.find((t) => t.id === s.taskId);
+            return {
+              taskId: s.taskId,
+              title: orig?.title || String(s.title || "Task"),
+              suggestedTime: String(s.suggestedTime),
+              durationMinutes: Number(s.durationMinutes || orig?.durationMinutes || 30),
+              reason: String(s.reason || "Aligned with open window and energy curve."),
+            };
+          });
+
+        if (normalized.length > 0) {
+          return {
+            focusNote: String(parsed.focusNote || "Smart schedule aligned with open slots."),
+            readinessSummary: String(parsed.readinessSummary || "Paced around your biometric telemetry."),
+            suggestions: normalized,
+            isAiGenerated: true,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn("Gemini schedule organizer attempt failed:", err);
+    }
+  }
+
+  return buildHeuristicDayPlan(params);
+}
+
+function pad2Time(n: number): string {
+  return String(n).padStart(2, "0");
 }

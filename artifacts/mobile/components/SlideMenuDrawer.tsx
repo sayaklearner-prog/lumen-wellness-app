@@ -40,6 +40,7 @@ import {
   Bluetooth,
   Watch,
   Trophy,
+  Calendar,
 } from "lucide-react-native";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -272,6 +273,30 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
         >
           {/* SECTION 1: PRIMARY MODULES */}
           <Text style={styles.sectionHeading}>MODULES & TELEMETRY</Text>
+
+          {/* Health Calendar & Daily Organizer (Two-Way Google Calendar Sync) */}
+          <PressableScale
+            haptic="light"
+            style={[
+              styles.navItemCard,
+              pathname?.includes("calendar") && styles.navItemCardActive,
+            ]}
+            onPress={() => handleNavigate("/(tabs)/calendar")}
+          >
+            <View style={[styles.navIconBox, { backgroundColor: "rgba(16, 185, 129, 0.15)" }]}>
+              <Calendar size={18} color="#10b981" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={styles.navTitle}>Health Calendar & Planner</Text>
+                <View style={{ backgroundColor: "rgba(16, 185, 129, 0.2)", paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 }}>
+                  <Text style={{ fontSize: 9, fontWeight: "900", color: "#10b981" }}>SYNC</Text>
+                </View>
+              </View>
+              <Text style={styles.navSub}>Google Calendar, tasks & daily health digest</Text>
+            </View>
+            <ChevronRight size={16} color="#475569" />
+          </PressableScale>
 
           {/* Wearable Bluetooth Sync (OpenStrap Edge) */}
           <PressableScale

@@ -563,6 +563,7 @@ function TabsContent() {
         <Tabs.Screen name="coach" options={{ title: "Coach" }} />
         <Tabs.Screen name="nutrition" options={{ title: "Nutrition" }} />
         <Tabs.Screen name="activity" options={{ title: "Activity" }} />
+        <Tabs.Screen name="calendar" options={{ href: null }} />
         <Tabs.Screen name="reminders" options={{ href: null }} />
         <Tabs.Screen name="profile" options={{ href: null }} />
         <Tabs.Screen name="analytics" options={{ href: null }} />

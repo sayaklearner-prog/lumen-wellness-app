@@ -26,6 +26,7 @@ import {
   saveGoogleUserSession,
   getStoredGoogleUser,
   buildGoogleOAuthUrl,
+  isCalendarOAuthUrl,
   parseGoogleAuthRedirect,
   GoogleUser,
 } from "@/services/googleAuth";
@@ -90,9 +91,10 @@ export default function WelcomeScreen() {
           const hash = window.location.hash || "";
           const search = window.location.search || "";
           if (
-            hash.includes("access_token") ||
-            hash.includes("id_token") ||
-            search.includes("access_token")
+            (hash.includes("access_token") ||
+              hash.includes("id_token") ||
+              search.includes("access_token")) &&
+            !isCalendarOAuthUrl(hash || search)
           ) {
             setIsSigningInGoogle(true);
             const user = await parseGoogleAuthRedirect(hash || search);
@@ -116,7 +118,8 @@ export default function WelcomeScreen() {
           const initialUrl = await Linking.getInitialURL();
           if (
             initialUrl &&
-            (initialUrl.includes("access_token") || initialUrl.includes("id_token"))
+            (initialUrl.includes("access_token") || initialUrl.includes("id_token")) &&
+            !isCalendarOAuthUrl(initialUrl)
           ) {
             setIsSigningInGoogle(true);
             const user = await parseGoogleAuthRedirect(initialUrl);
@@ -142,7 +145,11 @@ export default function WelcomeScreen() {
     checkOAuthCallback();
 
     const sub = Linking.addEventListener("url", async (event) => {
-      if (event.url && (event.url.includes("access_token") || event.url.includes("id_token"))) {
+      if (
+        event.url &&
+        (event.url.includes("access_token") || event.url.includes("id_token")) &&
+        !isCalendarOAuthUrl(event.url)
+      ) {
         setIsSigningInGoogle(true);
         const user = await parseGoogleAuthRedirect(event.url);
         if (user && isMounted) {
@@ -162,7 +169,11 @@ export default function WelcomeScreen() {
     // Native Android Capacitor Bridge Event Listener
     const handleNativeOAuthEvent = async (e: any) => {
       const url = e?.detail;
-      if (url && (url.includes("access_token") || url.includes("id_token"))) {
+      if (
+        url &&
+        (url.includes("access_token") || url.includes("id_token")) &&
+        !isCalendarOAuthUrl(url)
+      ) {
         setIsSigningInGoogle(true);
         const user = await parseGoogleAuthRedirect(url);
         if (user && isMounted) {
