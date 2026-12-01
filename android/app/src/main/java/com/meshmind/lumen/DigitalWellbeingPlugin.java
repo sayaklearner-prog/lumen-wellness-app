@@ -1,10 +1,10 @@
 package com.meshmind.lumen;
 
 import android.app.AppOpsManager;
+import android.app.KeyguardManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.usage.UsageEvents;
-import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
@@ -16,10 +16,13 @@ import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.Process;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
+import android.view.inputmethod.InputMethodInfo;
+import android.view.inputmethod.InputMethodManager;
 
 import androidx.core.app.NotificationCompat;
 
@@ -34,7 +37,6 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -59,6 +61,17 @@ public class DigitalWellbeingPlugin extends Plugin {
     private static final String TAG = "DigitalWellbeingPlugin";
     private static final String FOCUS_CHANNEL_ID = "lumen_focus_channel";
     private static final int FOCUS_NOTIFICATION_ID = 4040;
+
+    // Standard Android UsageEvents constants across API 22-34
+    private static final int EVENT_ACTIVITY_RESUMED = 1;       // MOVE_TO_FOREGROUND
+    private static final int EVENT_ACTIVITY_PAUSED = 2;        // MOVE_TO_BACKGROUND
+    private static final int EVENT_SCREEN_INTERACTIVE = 15;
+    private static final int EVENT_SCREEN_NON_INTERACTIVE = 16;
+    private static final int EVENT_KEYGUARD_SHOWN = 17;
+    private static final int EVENT_KEYGUARD_HIDDEN = 18;
+    private static final int EVENT_ACTIVITY_STOPPED = 23;
+    private static final int EVENT_DEVICE_SHUTDOWN = 26;
+    private static final int EVENT_DEVICE_STARTUP = 27;
 
     private static final Set<String> SOCIAL_PACKAGES = new HashSet<>();
     private static final Set<String> ENTERTAINMENT_PACKAGES = new HashSet<>();
@@ -263,8 +276,9 @@ public class DigitalWellbeingPlugin extends Plugin {
                 }
 
                 PackageManager pm = ctx.getPackageManager();
+                String selfPkg = ctx.getPackageName();
 
-                // Explicitly ignore Android internal background, keyboard & system UI daemon packages
+                // Explicitly ignore Android internal background, system UI, overlay, & installer packages
                 Set<String> systemIgnored = new HashSet<>();
                 systemIgnored.add("android");
                 systemIgnored.add("com.android.systemui");
@@ -272,16 +286,49 @@ public class DigitalWellbeingPlugin extends Plugin {
                 systemIgnored.add("com.google.android.gsf");
                 systemIgnored.add("com.google.android.inputmethod.latin");
                 systemIgnored.add("com.android.keyguard");
+                systemIgnored.add("com.android.permissioncontroller");
+                systemIgnored.add("com.google.android.permissioncontroller");
+                systemIgnored.add("com.android.packageinstaller");
+                systemIgnored.add("com.google.android.packageinstaller");
+                systemIgnored.add("com.android.intentresolver");
 
-                // Ignore default home screen launcher so desktop idle time is not counted as active app usage
+                // Ignore ALL home screen launchers so desktop idle time never counts as app screen time
                 try {
                     Intent homeIntent = new Intent(Intent.ACTION_MAIN);
                     homeIntent.addCategory(Intent.CATEGORY_HOME);
+                    List<ResolveInfo> launchers = pm.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                    if (launchers != null) {
+                        for (ResolveInfo ri : launchers) {
+                            if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                                systemIgnored.add(ri.activityInfo.packageName);
+                            }
+                        }
+                    }
                     ResolveInfo defaultLauncher = pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY);
                     if (defaultLauncher != null && defaultLauncher.activityInfo != null && defaultLauncher.activityInfo.packageName != null) {
                         systemIgnored.add(defaultLauncher.activityInfo.packageName);
                     }
                 } catch (Exception ignored) {}
+
+                // Ignore ALL enabled keyboards / IMEs
+                try {
+                    InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        List<InputMethodInfo> imes = imm.getEnabledInputMethodList();
+                        if (imes != null) {
+                            for (InputMethodInfo imi : imes) {
+                                if (imi != null && imi.getPackageName() != null) {
+                                    systemIgnored.add(imi.getPackageName());
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+
+                // Ensure Lumen OS itself is always counted to match Android Digital Wellbeing 1:1
+                if (selfPkg != null) {
+                    systemIgnored.remove(selfPkg);
+                }
 
                 // Build launchable map for icons and quick name lookup
                 Map<String, ResolveInfo> launchableMap = new HashMap<>();
@@ -298,71 +345,113 @@ public class DigitalWellbeingPlugin extends Plugin {
                     }
                 } catch (Exception ignored) {}
 
+                // Authoritative Chronological UsageEvents Session Reconstruction
+                // Look back 12h before local midnight so overnight continuous sessions clamp accurately at 00:00:00
+                long lookbackStart = start - (12L * 3600L * 1000L);
                 Map<String, Long> usageMap = new HashMap<>();
+                int keyguardHiddenCount = 0;
+                int screenWakeCount = 0;
+                long lastScreenWakeTs = 0L;
 
-                // 1. PRIMARY: Query Android OS Authoritative Usage Aggregation (matches Android Digital Wellbeing 1:1)
+                String activePkg = null;
+                String activeClass = null;
+                long activeStartTs = 0L;
+                boolean screenCurrentlyOn = true;
+
                 try {
-                    Map<String, UsageStats> aggregate = usm.queryAndAggregateUsageStats(start, end);
-                    if (aggregate != null && !aggregate.isEmpty()) {
-                        for (Map.Entry<String, UsageStats> entry : aggregate.entrySet()) {
-                            String pkg = entry.getKey();
-                            UsageStats us = entry.getValue();
-                            if (us != null && pkg != null && !systemIgnored.contains(pkg)) {
-                                long fg = us.getTotalTimeInForeground();
-                                // Count app if it has active foreground time and was accessed today
-                                if (fg > 0 && us.getLastTimeUsed() >= start) {
-                                    usageMap.put(pkg, fg);
+                    UsageEvents events = usm.queryEvents(lookbackStart, end);
+                    if (events != null) {
+                        UsageEvents.Event event = new UsageEvents.Event();
+                        while (events.hasNextEvent()) {
+                            events.getNextEvent(event);
+                            long ts = event.getTimeStamp();
+                            if (ts > end) continue;
+
+                            int type = event.getEventType();
+                            String pkg = event.getPackageName();
+                            String cls = event.getClassName();
+
+                            if (type == EVENT_SCREEN_INTERACTIVE) {
+                                screenCurrentlyOn = true;
+                                if (ts >= start && (ts - lastScreenWakeTs) >= 3000L) {
+                                    screenWakeCount++;
+                                    lastScreenWakeTs = ts;
                                 }
+                                continue;
                             }
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG, "Error in queryAndAggregateUsageStats: " + e.getMessage());
-                }
 
-                // 2. SUPPLEMENTARY: Merge with INTERVAL_DAILY stats to ensure all foreground apps are captured
-                try {
-                    List<UsageStats> statsList = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
-                    if (statsList != null) {
-                        for (UsageStats us : statsList) {
-                            if (us != null) {
-                                String pkg = us.getPackageName();
-                                if (pkg != null && !systemIgnored.contains(pkg) && us.getLastTimeUsed() >= start) {
-                                    long fg = us.getTotalTimeInForeground();
-                                    if (fg > 0) {
-                                        long current = usageMap.getOrDefault(pkg, 0L);
-                                        if (fg > current) {
-                                            usageMap.put(pkg, fg);
-                                        }
+                            if (type == EVENT_KEYGUARD_HIDDEN) {
+                                screenCurrentlyOn = true;
+                                if (ts >= start) {
+                                    keyguardHiddenCount++;
+                                }
+                                continue;
+                            }
+
+                            if (type == EVENT_DEVICE_STARTUP) {
+                                screenCurrentlyOn = false;
+                                activePkg = null;
+                                activeClass = null;
+                                activeStartTs = 0L;
+                                continue;
+                            }
+
+                            if (type == EVENT_SCREEN_NON_INTERACTIVE || type == EVENT_KEYGUARD_SHOWN || type == EVENT_DEVICE_SHUTDOWN) {
+                                screenCurrentlyOn = false;
+                                if (activePkg != null && activeStartTs > 0L) {
+                                    addClampedUsage(usageMap, systemIgnored, activePkg, activeStartTs, ts, start, end);
+                                    activePkg = null;
+                                    activeClass = null;
+                                    activeStartTs = 0L;
+                                }
+                                continue;
+                            }
+
+                            if (type == EVENT_ACTIVITY_RESUMED) {
+                                if (pkg == null) continue;
+                                // If same package resumes a different activity seamlessly, preserve continuous start
+                                if (pkg.equals(activePkg) && activeStartTs > 0L) {
+                                    activeClass = cls;
+                                    continue;
+                                }
+                                // Flush previous foreground app cleanly before switching
+                                if (activePkg != null && activeStartTs > 0L) {
+                                    addClampedUsage(usageMap, systemIgnored, activePkg, activeStartTs, ts, start, end);
+                                }
+                                if (systemIgnored.contains(pkg)) {
+                                    activePkg = null;
+                                    activeClass = null;
+                                    activeStartTs = 0L;
+                                } else {
+                                    activePkg = pkg;
+                                    activeClass = cls;
+                                    activeStartTs = ts;
+                                    screenCurrentlyOn = true;
+                                }
+                            } else if (type == EVENT_ACTIVITY_PAUSED || type == EVENT_ACTIVITY_STOPPED) {
+                                if (pkg != null && pkg.equals(activePkg) && activeStartTs > 0L) {
+                                    // Only close if matching the active activity (prevents A1's delayed pause from killing A2)
+                                    boolean classMatches = (activeClass == null || cls == null || activeClass.equals(cls));
+                                    if (classMatches || type == EVENT_ACTIVITY_STOPPED) {
+                                        addClampedUsage(usageMap, systemIgnored, activePkg, activeStartTs, ts, start, end);
+                                        activePkg = null;
+                                        activeClass = null;
+                                        activeStartTs = 0L;
                                     }
                                 }
                             }
                         }
                     }
                 } catch (Exception e) {
-                    Log.w(TAG, "Error in queryUsageStats: " + e.getMessage());
+                    Log.w(TAG, "Error reconstructing chronological UsageEvents: " + e.getMessage());
                 }
 
-                // 3. Count screen unlocks via UsageEvents (KEYGUARD_HIDDEN)
-                int unlockCount = 0;
-                try {
-                    UsageEvents events = usm.queryEvents(start, end);
-                    if (events != null) {
-                        UsageEvents.Event event = new UsageEvents.Event();
-                        while (events.hasNextEvent()) {
-                            events.getNextEvent(event);
-                            long ts = event.getTimeStamp();
-                            if (ts < start || ts > end) continue;
-
-                            int type = event.getEventType();
-                            if (type == UsageEvents.Event.KEYGUARD_HIDDEN) {
-                                unlockCount++;
-                            }
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG, "Error counting unlocks in queryEvents: " + e.getMessage());
+                // Close any currently open foreground app at `end` if screen is interactive & unlocked
+                if (activePkg != null && activeStartTs > 0L && screenCurrentlyOn && isDeviceInteractiveAndUnlocked(ctx)) {
+                    addClampedUsage(usageMap, systemIgnored, activePkg, activeStartTs, end, start, end);
                 }
+
+                int unlockCount = keyguardHiddenCount > 0 ? keyguardHiddenCount : screenWakeCount;
 
                 // 4. Build user-facing app items list and aggregate category times
                 List<AppUsageItem> appItems = new ArrayList<>();
@@ -377,7 +466,7 @@ public class DigitalWellbeingPlugin extends Plugin {
                     String pkg = entry.getKey();
                     long timeMs = entry.getValue();
 
-                    // Filter out sub-1 second glitches and internal system daemons
+                    // Filter out sub-1 second transient glitches and internal system daemons
                     if (timeMs < 1000) continue;
                     if (systemIgnored.contains(pkg)) continue;
 
@@ -388,8 +477,9 @@ public class DigitalWellbeingPlugin extends Plugin {
                         ai = pm.getApplicationInfo(pkg, 0);
                     } catch (Exception ignored) {}
 
+                    boolean isSelf = (selfPkg != null && selfPkg.equals(pkg));
                     // Filter out headless system daemons without user UI
-                    if (ri == null) {
+                    if (ri == null && !isSelf) {
                         if (ai != null) {
                             CharSequence label = pm.getApplicationLabel(ai);
                             if (label != null && label.length() > 0) {
@@ -405,9 +495,16 @@ public class DigitalWellbeingPlugin extends Plugin {
                         } else {
                             continue;
                         }
-                    } else {
+                    } else if (ri != null) {
                         try {
                             CharSequence label = ri.loadLabel(pm);
+                            if (label != null && label.length() > 0) {
+                                appName = label.toString();
+                            }
+                        } catch (Exception ignored) {}
+                    } else if (ai != null) {
+                        try {
+                            CharSequence label = pm.getApplicationLabel(ai);
                             if (label != null && label.length() > 0) {
                                 appName = label.toString();
                             }
@@ -436,8 +533,8 @@ public class DigitalWellbeingPlugin extends Plugin {
                     JSObject appObj = new JSObject();
                     appObj.put("packageName", item.packageName);
                     appObj.put("appName", item.appName);
-                    appObj.put("screenSeconds", item.timeMs / 1000);
-                    appObj.put("screenMinutes", item.timeMs / 60000);
+                    appObj.put("screenSeconds", Math.round(item.timeMs / 1000.0));
+                    appObj.put("screenMinutes", Math.round(item.timeMs / 60000.0));
                     appObj.put("category", item.category);
 
                     // Encode icon for top 20 apps
@@ -459,15 +556,15 @@ public class DigitalWellbeingPlugin extends Plugin {
                     appsArray.put(appObj);
                 }
 
-                long totalSeconds = totalScreenMs / 1000;
-                long totalMinutes = totalScreenMs / 60000;
+                long totalSeconds = Math.round(totalScreenMs / 1000.0);
+                long totalMinutes = Math.round(totalScreenMs / 60000.0);
 
                 JSObject categoriesObj = new JSObject();
-                categoriesObj.put("productivity", makeCategoryObj(productivityMs / 60000, totalMinutes));
-                categoriesObj.put("social", makeCategoryObj(socialMs / 60000, totalMinutes));
-                categoriesObj.put("entertainment", makeCategoryObj(entertainmentMs / 60000, totalMinutes));
-                categoriesObj.put("gaming", makeCategoryObj(gamingMs / 60000, totalMinutes));
-                categoriesObj.put("other", makeCategoryObj(otherMs / 60000, totalMinutes));
+                categoriesObj.put("productivity", makeCategoryObj(productivityMs, totalScreenMs));
+                categoriesObj.put("social", makeCategoryObj(socialMs, totalScreenMs));
+                categoriesObj.put("entertainment", makeCategoryObj(entertainmentMs, totalScreenMs));
+                categoriesObj.put("gaming", makeCategoryObj(gamingMs, totalScreenMs));
+                categoriesObj.put("other", makeCategoryObj(otherMs, totalScreenMs));
 
                 JSObject ret = new JSObject();
                 ret.put("permissionGranted", true);
@@ -621,24 +718,63 @@ public class DigitalWellbeingPlugin extends Plugin {
         try {
             AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
             if (appOps != null) {
-                int mode = appOps.checkOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    ctx.getPackageName()
-                );
+                int mode;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    mode = appOps.unsafeCheckOpNoThrow(
+                        AppOpsManager.OPSTR_GET_USAGE_STATS,
+                        Process.myUid(),
+                        ctx.getPackageName()
+                    );
+                } else {
+                    mode = appOps.checkOpNoThrow(
+                        AppOpsManager.OPSTR_GET_USAGE_STATS,
+                        Process.myUid(),
+                        ctx.getPackageName()
+                    );
+                }
                 if (mode == AppOpsManager.MODE_ALLOWED) return true;
-            }
-
-            UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
-            if (usm != null) {
-                long now = System.currentTimeMillis();
-                Map<String, UsageStats> stats = usm.queryAndAggregateUsageStats(now - 86400000L, now);
-                return stats != null && !stats.isEmpty();
+                if (mode == AppOpsManager.MODE_DEFAULT) {
+                    return ctx.checkCallingOrSelfPermission("android.permission.PACKAGE_USAGE_STATS")
+                        == PackageManager.PERMISSION_GRANTED;
+                }
+                return false;
             }
         } catch (Exception e) {
             Log.e(TAG, "Error checking usage permission: " + e.getMessage());
         }
         return false;
+    }
+
+    private void addClampedUsage(
+        Map<String, Long> usageMap,
+        Set<String> systemIgnored,
+        String pkg,
+        long rawStart,
+        long rawEnd,
+        long dayStart,
+        long dayEnd
+    ) {
+        if (pkg == null || systemIgnored.contains(pkg)) return;
+        long s = Math.max(dayStart, rawStart);
+        long e = Math.min(dayEnd, rawEnd);
+        if (e > s) {
+            long delta = e - s;
+            // Safety guard against corrupted single intervals exceeding 24h
+            if (delta <= 86400000L) {
+                long prev = usageMap.containsKey(pkg) ? usageMap.get(pkg) : 0L;
+                usageMap.put(pkg, prev + delta);
+            }
+        }
+    }
+
+    private boolean isDeviceInteractiveAndUnlocked(Context ctx) {
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return false;
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) return false;
+        } catch (Exception ignored) {}
+        return true;
     }
 
     private String classifyAppCategory(String pkg, PackageManager pm) {
@@ -682,10 +818,13 @@ public class DigitalWellbeingPlugin extends Plugin {
         return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
     }
 
-    private JSObject makeCategoryObj(long minutes, long totalMinutes) {
+    private JSObject makeCategoryObj(long categoryMs, long totalScreenMs) {
         JSObject obj = new JSObject();
+        long seconds = Math.round(categoryMs / 1000.0);
+        long minutes = Math.round(categoryMs / 60000.0);
+        obj.put("seconds", seconds);
         obj.put("minutes", minutes);
-        int pct = totalMinutes > 0 ? (int) Math.round(((double) minutes / totalMinutes) * 100) : 0;
+        int pct = totalScreenMs > 0 ? (int) Math.round(((double) categoryMs / totalScreenMs) * 100.0) : 0;
         obj.put("percentage", pct);
         return obj;
     }

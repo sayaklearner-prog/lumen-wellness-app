@@ -93,14 +93,27 @@ export interface SleepRecord {
 export interface ScreenTimeRecord {
   id: string;
   screenMinutes: number;
+  totalScreenSeconds?: number;
   limitMinutes: number;
   productivityMinutes: number;
   socialMinutes: number;
   mediaMinutes: number;
+  gamingMinutes?: number;
   wellbeingMinutes: number;
+  unlockCount?: number;
+  appsJson?: string;
   focusMode: boolean;
   windDown: boolean;
   loggedAt: string;
+}
+
+export interface ScreenTimeDaySummary {
+  dateKey: string;
+  dayLabel: string;
+  screenMinutes: number;
+  limitMinutes: number;
+  unlockCount: number;
+  hasData: boolean;
 }
 
 export interface FocusSessionRecord {
@@ -360,11 +373,15 @@ export async function getDb() {
       CREATE TABLE IF NOT EXISTS screentime_logs (
         id TEXT PRIMARY KEY,
         screen_minutes INTEGER,
+        total_screen_seconds INTEGER DEFAULT 0,
         limit_minutes INTEGER,
         productivity_minutes INTEGER,
         social_minutes INTEGER,
         media_minutes INTEGER,
+        gaming_minutes INTEGER DEFAULT 0,
         wellbeing_minutes INTEGER,
+        unlock_count INTEGER DEFAULT 0,
+        apps_json TEXT,
         focus_mode INTEGER,
         wind_down INTEGER,
         logged_at TEXT
@@ -547,6 +564,18 @@ export async function getDb() {
     } catch {}
     try {
       await nativeDbInstance.execAsync(`ALTER TABLE gcal_cached_events ADD COLUMN calendar_color TEXT;`);
+    } catch {}
+    try {
+      await nativeDbInstance.execAsync(`ALTER TABLE screentime_logs ADD COLUMN total_screen_seconds INTEGER DEFAULT 0;`);
+    } catch {}
+    try {
+      await nativeDbInstance.execAsync(`ALTER TABLE screentime_logs ADD COLUMN gaming_minutes INTEGER DEFAULT 0;`);
+    } catch {}
+    try {
+      await nativeDbInstance.execAsync(`ALTER TABLE screentime_logs ADD COLUMN unlock_count INTEGER DEFAULT 0;`);
+    } catch {}
+    try {
+      await nativeDbInstance.execAsync(`ALTER TABLE screentime_logs ADD COLUMN apps_json TEXT;`);
     } catch {}
 
     isDbInitialized = true;
@@ -1166,11 +1195,15 @@ export async function getScreenTimeForDate(dateStr: string): Promise<ScreenTimeR
   const defaultRecord: ScreenTimeRecord = {
     id: `screen-${dateStr}`,
     screenMinutes: 0,
+    totalScreenSeconds: 0,
     limitMinutes: 240,
     productivityMinutes: 0,
     socialMinutes: 0,
     mediaMinutes: 0,
+    gamingMinutes: 0,
     wellbeingMinutes: 0,
+    unlockCount: 0,
+    appsJson: undefined,
     focusMode: false,
     windDown: false,
     loggedAt: new Date().toISOString(),
@@ -1190,12 +1223,16 @@ export async function getScreenTimeForDate(dateStr: string): Promise<ScreenTimeR
     if (!row) return defaultRecord;
     return {
       id: row.id,
-      screenMinutes: Number(row.screen_minutes),
-      limitMinutes: Number(row.limit_minutes),
-      productivityMinutes: Number(row.productivity_minutes),
-      socialMinutes: Number(row.social_minutes),
-      mediaMinutes: Number(row.media_minutes),
-      wellbeingMinutes: Number(row.wellbeing_minutes),
+      screenMinutes: Number(row.screen_minutes) || 0,
+      totalScreenSeconds: Number(row.total_screen_seconds) || (Number(row.screen_minutes) || 0) * 60,
+      limitMinutes: Number(row.limit_minutes) || 240,
+      productivityMinutes: Number(row.productivity_minutes) || 0,
+      socialMinutes: Number(row.social_minutes) || 0,
+      mediaMinutes: Number(row.media_minutes) || 0,
+      gamingMinutes: Number(row.gaming_minutes) || 0,
+      wellbeingMinutes: Number(row.wellbeing_minutes) || 0,
+      unlockCount: Number(row.unlock_count) || 0,
+      appsJson: row.apps_json || undefined,
       focusMode: Boolean(row.focus_mode),
       windDown: Boolean(row.wind_down),
       loggedAt: row.logged_at,
@@ -1210,9 +1247,15 @@ export async function getScreenTimeToday(): Promise<ScreenTimeRecord> {
 }
 
 export async function saveScreenTime(st: ScreenTimeRecord): Promise<void> {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const dateStr = st.id.startsWith("screen-") && st.id.length >= 17
+    ? st.id.slice(7, 17)
+    : formatDateKey();
+  const normalizedRecord: ScreenTimeRecord = {
+    ...st,
+    id: `screen-${dateStr}`,
+  };
   const store = getWebStore();
-  store[`screentime_${todayStr}`] = st;
+  store[`screentime_${dateStr}`] = normalizedRecord;
   saveWebStore(store);
 
   const db = await getDb();
@@ -1220,28 +1263,36 @@ export async function saveScreenTime(st: ScreenTimeRecord): Promise<void> {
 
   try {
     await db.runAsync(
-      `INSERT INTO screentime_logs (id, screen_minutes, limit_minutes, productivity_minutes, social_minutes, media_minutes, wellbeing_minutes, focus_mode, wind_down, logged_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO screentime_logs (id, screen_minutes, total_screen_seconds, limit_minutes, productivity_minutes, social_minutes, media_minutes, gaming_minutes, wellbeing_minutes, unlock_count, apps_json, focus_mode, wind_down, logged_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          screen_minutes = excluded.screen_minutes,
+         total_screen_seconds = excluded.total_screen_seconds,
          limit_minutes = excluded.limit_minutes,
          productivity_minutes = excluded.productivity_minutes,
          social_minutes = excluded.social_minutes,
          media_minutes = excluded.media_minutes,
+         gaming_minutes = excluded.gaming_minutes,
          wellbeing_minutes = excluded.wellbeing_minutes,
+         unlock_count = excluded.unlock_count,
+         apps_json = excluded.apps_json,
          focus_mode = excluded.focus_mode,
          wind_down = excluded.wind_down,
          logged_at = excluded.logged_at`,
-      st.id,
-      st.screenMinutes,
-      st.limitMinutes,
-      st.productivityMinutes,
-      st.socialMinutes,
-      st.mediaMinutes,
-      st.wellbeingMinutes,
-      st.focusMode ? 1 : 0,
-      st.windDown ? 1 : 0,
-      st.loggedAt
+      normalizedRecord.id,
+      normalizedRecord.screenMinutes,
+      normalizedRecord.totalScreenSeconds ?? normalizedRecord.screenMinutes * 60,
+      normalizedRecord.limitMinutes,
+      normalizedRecord.productivityMinutes,
+      normalizedRecord.socialMinutes,
+      normalizedRecord.mediaMinutes,
+      normalizedRecord.gamingMinutes ?? 0,
+      normalizedRecord.wellbeingMinutes,
+      normalizedRecord.unlockCount ?? 0,
+      normalizedRecord.appsJson ?? null,
+      normalizedRecord.focusMode ? 1 : 0,
+      normalizedRecord.windDown ? 1 : 0,
+      normalizedRecord.loggedAt
     );
   } catch (err) {
     console.warn("saveScreenTime error:", err);
@@ -1267,12 +1318,16 @@ export async function getScreenTimeRecords(): Promise<ScreenTimeRecord[]> {
     );
     return rows.map((row: any) => ({
       id: row.id,
-      screenMinutes: Number(row.screen_minutes),
-      limitMinutes: Number(row.limit_minutes),
-      productivityMinutes: Number(row.productivity_minutes),
-      socialMinutes: Number(row.social_minutes),
-      mediaMinutes: Number(row.media_minutes),
-      wellbeingMinutes: Number(row.wellbeing_minutes),
+      screenMinutes: Number(row.screen_minutes) || 0,
+      totalScreenSeconds: Number(row.total_screen_seconds) || (Number(row.screen_minutes) || 0) * 60,
+      limitMinutes: Number(row.limit_minutes) || 240,
+      productivityMinutes: Number(row.productivity_minutes) || 0,
+      socialMinutes: Number(row.social_minutes) || 0,
+      mediaMinutes: Number(row.media_minutes) || 0,
+      gamingMinutes: Number(row.gaming_minutes) || 0,
+      wellbeingMinutes: Number(row.wellbeing_minutes) || 0,
+      unlockCount: Number(row.unlock_count) || 0,
+      appsJson: row.apps_json || undefined,
       focusMode: Boolean(row.focus_mode),
       windDown: Boolean(row.wind_down),
       loggedAt: row.logged_at,
@@ -1281,6 +1336,40 @@ export async function getScreenTimeRecords(): Promise<ScreenTimeRecord[]> {
     console.warn("getScreenTimeRecords error:", err);
     return [];
   }
+}
+
+export async function getRecentScreenTimeHistory(days: number = 7): Promise<ScreenTimeDaySummary[]> {
+  const count = Math.max(1, Math.min(30, days));
+  const cfg = await getWellbeingConfig().catch(() => null);
+  const fallbackLimit = cfg?.dailyLimitMinutes || 240;
+  const now = new Date();
+  const summaries: ScreenTimeDaySummary[] = [];
+
+  for (let i = count - 1; i >= 0; i--) {
+    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    const dateKey = formatDateKey(dt);
+    const dayLabel = dt.toLocaleDateString("en-US", { weekday: "short" });
+    const [stRec, healthRec] = await Promise.all([
+      getScreenTimeForDate(dateKey).catch(() => null),
+      getDailyHealthRecord(dateKey).catch(() => null),
+    ]);
+    const stMins = stRec?.screenMinutes || 0;
+    const hMins = healthRec?.screenMinutes || 0;
+    const mins = stMins > 0 ? stMins : hMins;
+    const unlocks = stRec?.unlockCount || 0;
+    const limitMinutes =
+      (stRec && stRec.screenMinutes > 0 ? stRec.limitMinutes : fallbackLimit) || fallbackLimit;
+    summaries.push({
+      dateKey,
+      dayLabel,
+      screenMinutes: mins,
+      limitMinutes,
+      unlockCount: unlocks,
+      hasData: mins > 0 || unlocks > 0,
+    });
+  }
+
+  return summaries;
 }
 
 export async function saveFocusSession(session: FocusSessionRecord): Promise<void> {
@@ -1324,35 +1413,42 @@ export async function saveFocusSession(session: FocusSessionRecord): Promise<voi
 }
 
 export async function getFocusSessionsToday(): Promise<FocusSessionRecord[]> {
-  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const todayLocal = formatDateKey();
+  const isToday = (iso?: string) => {
+    if (!iso) return false;
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso.startsWith(todayLocal);
+    return formatDateKey(d) === todayLocal;
+  };
   const db = await getDb();
   if (!db) {
     const store = getWebStore();
     const sessions = Array.isArray(store.focus_sessions) ? store.focus_sessions : [];
-    return sessions.filter((s: any) => s.startedAt?.startsWith(todayPrefix));
+    return sessions.filter((s: any) => isToday(s.startedAt));
   }
 
   try {
     const rows: any[] = await db.getAllAsync(
-      `SELECT * FROM focus_sessions WHERE started_at LIKE ? ORDER BY started_at DESC`,
-      `${todayPrefix}%`
+      `SELECT * FROM focus_sessions ORDER BY started_at DESC LIMIT 50`
     );
-    return rows.map((r) => ({
-      id: r.id,
-      sessionType: r.session_type,
-      targetMinutes: Number(r.target_minutes),
-      completedSeconds: Number(r.completed_seconds),
-      status: r.status,
-      distractingAppsBlocked: r.distracting_apps ? JSON.parse(r.distracting_apps) : [],
-      reflectionScore: r.reflection_score != null ? Number(r.reflection_score) : undefined,
-      reflectionNote: r.reflection_note || undefined,
-      startedAt: r.started_at,
-      endedAt: r.ended_at || undefined,
-    }));
-  } catch (err) {
+    return rows
+      .filter((r) => isToday(r.started_at))
+      .map((r) => ({
+        id: r.id,
+        sessionType: r.session_type,
+        targetMinutes: Number(r.target_minutes),
+        completedSeconds: Number(r.completed_seconds),
+        status: r.status,
+        distractingAppsBlocked: r.distracting_apps ? JSON.parse(r.distracting_apps) : [],
+        reflectionScore: r.reflection_score != null ? Number(r.reflection_score) : undefined,
+        reflectionNote: r.reflection_note || undefined,
+        startedAt: r.started_at,
+        endedAt: r.ended_at || undefined,
+      }));
+  } catch {
     const store = getWebStore();
     const sessions = Array.isArray(store.focus_sessions) ? store.focus_sessions : [];
-    return sessions.filter((s: any) => s.startedAt?.startsWith(todayPrefix));
+    return sessions.filter((s: any) => isToday(s.startedAt));
   }
 }
 

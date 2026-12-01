@@ -23,6 +23,9 @@ import {
   getScreenTimeToday,
   saveScreenTime,
   ScreenTimeRecord,
+  getRecentScreenTimeHistory,
+  ScreenTimeDaySummary,
+  formatDateKey,
 } from "./db";
 import { storage } from "./storage";
 
@@ -41,6 +44,7 @@ export interface AppUsageDetail {
 
 export interface ScreenCategoryDetail {
   minutes: number;
+  seconds?: number;
   percentage: number;
 }
 
@@ -403,17 +407,39 @@ class DigitalWellbeingService {
     try {
       const cached = await getScreenTimeToday();
       if (cached) {
+        const prod = cached.productivityMinutes || 0;
+        const soc = cached.socialMinutes || 0;
+        const med = cached.mediaMinutes || 0;
+        const gam = cached.gamingMinutes || 0;
+        const oth = cached.wellbeingMinutes || 0;
+        const total = Math.max(1, cached.screenMinutes || prod + soc + med + gam + oth);
+
+        let parsedApps: AppUsageDetail[] = this.currentTelemetry.apps;
+        if (cached.appsJson) {
+          try {
+            const p = JSON.parse(cached.appsJson);
+            if (Array.isArray(p)) parsedApps = p;
+          } catch {}
+        }
+
+        const pct = (m: number) =>
+          cached.screenMinutes > 0 || prod + soc + med + gam + oth > 0
+            ? Math.round((m / total) * 100)
+            : 0;
+
         this.currentTelemetry = {
           ...this.currentTelemetry,
           totalScreenMinutes: cached.screenMinutes,
-          totalScreenSeconds: cached.screenMinutes * 60,
+          totalScreenSeconds: cached.totalScreenSeconds ?? cached.screenMinutes * 60,
+          unlockCount: cached.unlockCount ?? this.currentTelemetry.unlockCount,
           categories: {
-            productivity: { minutes: cached.productivityMinutes, percentage: 0 },
-            social: { minutes: cached.socialMinutes, percentage: 0 },
-            entertainment: { minutes: cached.mediaMinutes, percentage: 0 },
-            gaming: { minutes: 0, percentage: 0 },
-            other: { minutes: cached.wellbeingMinutes, percentage: 0 },
+            productivity: { minutes: prod, percentage: pct(prod) },
+            social: { minutes: soc, percentage: pct(soc) },
+            entertainment: { minutes: med, percentage: pct(med) },
+            gaming: { minutes: gam, percentage: pct(gam) },
+            other: { minutes: oth, percentage: pct(oth) },
           },
+          apps: parsedApps,
           syncedAt: cached.loggedAt,
         };
         this.notifyTelemetry();
@@ -513,23 +539,35 @@ class DigitalWellbeingService {
         };
 
         if (res.permissionGranted && res.totalScreenMinutes >= 0) {
-          // Persist to local SQLite
+          // Persist full telemetry to local SQLite using local timezone date key
           const config = await getWellbeingConfig();
+          const todayLocalKey = formatDateKey();
+          const lightweightApps = (res.apps || []).slice(0, 15).map((a) => ({
+            packageName: a.packageName,
+            appName: a.appName,
+            screenSeconds: a.screenSeconds,
+            screenMinutes: a.screenMinutes,
+            category: a.category,
+          }));
           const screenRecord: ScreenTimeRecord = {
-            id: `screen-${new Date().toISOString().slice(0, 10)}`,
+            id: `screen-${todayLocalKey}`,
             screenMinutes: res.totalScreenMinutes,
+            totalScreenSeconds: res.totalScreenSeconds,
             limitMinutes: config.dailyLimitMinutes || 240,
             productivityMinutes: res.categories.productivity.minutes,
             socialMinutes: res.categories.social.minutes,
             mediaMinutes: res.categories.entertainment.minutes,
+            gamingMinutes: res.categories.gaming.minutes,
             wellbeingMinutes: res.categories.other.minutes,
+            unlockCount: res.unlockCount,
+            appsJson: JSON.stringify(lightweightApps),
             focusMode: this.currentState.isActive,
-            windDown: false,
+            windDown: Boolean(config.windDownEnabled),
             loggedAt: new Date().toISOString(),
           };
           await saveScreenTime(screenRecord);
 
-          // Sync to Backend
+          // Sync to Backend only when API base URL is configured
           this.syncTelemetryToBackend(this.currentTelemetry).catch((err) =>
             console.warn("Background screen sync err:", err)
           );
@@ -547,6 +585,10 @@ class DigitalWellbeingService {
     return this.currentTelemetry;
   }
 
+  public async getSevenDayHistory(): Promise<ScreenTimeDaySummary[]> {
+    return getRecentScreenTimeHistory(7);
+  }
+
   public async getInstalledApps(): Promise<InstalledAppItem[]> {
     const native = getNativePlugin();
     if (native) {
@@ -559,41 +601,35 @@ class DigitalWellbeingService {
   }
 
   private async syncTelemetryToBackend(telemetry: ScreenTimeTelemetry): Promise<void> {
+    const configuredBase = process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, "");
+    if (!configuredBase) return;
+
     const payload = {
       category: "all_apps",
       duration_seconds: telemetry.totalScreenSeconds,
       started_at: new Date(new Date().setHours(0, 0, 0, 0)).toISOString(),
       ended_at: new Date().toISOString(),
-      date: new Date().toISOString().slice(0, 10),
+      date: formatDateKey(),
       totalMinutes: telemetry.totalScreenMinutes,
       socialMinutes: telemetry.categories.social.minutes,
       productivityMinutes: telemetry.categories.productivity.minutes,
       entertainmentMinutes: telemetry.categories.entertainment.minutes,
+      gamingMinutes: telemetry.categories.gaming.minutes,
       otherMinutes: telemetry.categories.other.minutes,
       unlockCount: telemetry.unlockCount,
     };
 
-    const endpoints = [
-      "http://10.0.2.2:8000/api/v1/screentime",
-      "http://localhost:8000/api/v1/screentime",
-      "http://10.0.2.2:5001/api/screentime",
-      "http://localhost:5001/api/screentime",
-    ];
-
-    for (const url of endpoints) {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000);
-        await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-        break; // Successfully synced to active server
-      } catch {}
-    }
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      await fetch(`${configuredBase}/api/v1/screentime`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+    } catch {}
   }
 
   // ============================================================================
