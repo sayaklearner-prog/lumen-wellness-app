@@ -43,6 +43,31 @@ function SkeletonLines({ lines }: { lines: number }) {
   );
 }
 
+let skeletonCssInjected = false;
+function injectSkeletonCSS() {
+  if (skeletonCssInjected || !IS_WEB || typeof document === "undefined") return;
+  skeletonCssInjected = true;
+  const style = document.createElement("style");
+  style.id = "lumen-skeleton-breath";
+  style.textContent = `
+    @keyframes lumenSkeletonBreath {
+      0%, 100% {
+        opacity: 0.38;
+        transform: scale3d(0.985, 0.985, 1);
+      }
+      50% {
+        opacity: 0.88;
+        transform: scale3d(1, 1, 1);
+      }
+    }
+    .lumen-skeleton-breath {
+      animation: lumenSkeletonBreath 1.45s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+      will-change: opacity, transform;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 function SkeletonCardWeb({
   width = "100%",
   height = 84,
@@ -50,27 +75,15 @@ function SkeletonCardWeb({
   lines = 2,
   style,
 }: SkeletonCardProps) {
+  injectSkeletonCSS();
   const cardRef = useRef<View>(null);
 
   useEffect(() => {
     const node = cardRef.current as unknown as HTMLElement | null;
-    if (!node || typeof node.animate !== "function") return;
-
-    const anim = node.animate(
-      [
-        { opacity: 0.38, transform: "scale3d(0.988, 0.988, 1)" },
-        { opacity: 0.88, transform: "scale3d(1, 1, 1)" },
-        { opacity: 0.38, transform: "scale3d(0.988, 0.988, 1)" },
-      ],
-      {
-        duration: 1450,
-        iterations: Infinity,
-        easing: "ease-in-out",
-      }
-    );
-
+    if (!node) return;
+    node.classList.add("lumen-skeleton-breath");
     return () => {
-      anim.cancel();
+      node.classList.remove("lumen-skeleton-breath");
     };
   }, []);
 

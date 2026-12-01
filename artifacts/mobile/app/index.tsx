@@ -1,7 +1,8 @@
 import { useEffect } from "react";
-import { View, ActivityIndicator, Text, Image, StyleSheet, Platform } from "react-native";
+import { View, Text, Image, StyleSheet, Platform } from "react-native";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
+import { SplashDotRing } from "@/components/motion/SplashDotRing";
 import { storage } from "@/services/storage";
 import {
   isCalendarOAuthUrl,
@@ -153,7 +154,9 @@ export default function RootIndex() {
       />
       <Text style={styles.title}>Lumen OS</Text>
       <Text style={styles.subtitle}>Bio-Intelligence Platform</Text>
-      <ActivityIndicator size="small" color="#10b981" style={{ marginTop: 24 }} />
+      <View style={{ marginTop: 24 }}>
+        <SplashDotRing size={36} />
+      </View>
     </View>
   );
 }

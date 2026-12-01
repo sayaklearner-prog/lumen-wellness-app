@@ -33,6 +33,8 @@ import THEME from "@/constants/theme";
 import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import * as Haptics from "expo-haptics";
 import { FadeGlideView } from "@/components/motion/FadeGlideView";
+import { AnimatedProgressCircle } from "@/components/HealthRings";
+import { useIsFocused } from "@react-navigation/native";
 
 // Standard MET table for manual logging catalog
 interface WorkoutPreset {
@@ -104,6 +106,7 @@ const WORKOUT_SECTIONS: { title: string; category: "cardio" | "strength" | "hiit
 
 export default function ActivityScreen() {
   const qc = useQueryClient();
+  const isFocused = useIsFocused();
   const { openLeftMenu, openMenu } = useSlideMenu();
 
   const params = useLocalSearchParams();
@@ -682,42 +685,39 @@ export default function ActivityScreen() {
                     <Circle cx={center} cy={center} r={r2} stroke="#1e293b" strokeWidth={strokeWidth} fill="none" opacity={0.3} />
                     <Circle cx={center} cy={center} r={r3} stroke="#1e293b" strokeWidth={strokeWidth} fill="none" opacity={0.3} />
 
-                    {/* Progress Rings */}
-                    <Circle
+                    {/* Progress Rings with 0ms / 150ms / 300ms staggered cascade */}
+                    <AnimatedProgressCircle
                       cx={center}
                       cy={center}
                       r={r1}
                       stroke="url(#calGrad)"
                       strokeWidth={strokeWidth}
-                      strokeDasharray={`${c1} ${c1}`}
-                      strokeDashoffset={strokeDashoffset1}
-                      strokeLinecap="round"
-                      fill="none"
-                      transform={`rotate(-90 ${center} ${center})`}
+                      percentage={p1 * 100}
+                      delay={0}
+                      duration={680}
+                      replayKey={isFocused && activeMainTab === "watch" ? "watch-active" : false}
                     />
-                    <Circle
+                    <AnimatedProgressCircle
                       cx={center}
                       cy={center}
                       r={r2}
                       stroke="url(#stepGrad)"
                       strokeWidth={strokeWidth}
-                      strokeDasharray={`${c2} ${c2}`}
-                      strokeDashoffset={strokeDashoffset2}
-                      strokeLinecap="round"
-                      fill="none"
-                      transform={`rotate(-90 ${center} ${center})`}
+                      percentage={p2 * 100}
+                      delay={150}
+                      duration={680}
+                      replayKey={isFocused && activeMainTab === "watch" ? "watch-active" : false}
                     />
-                    <Circle
+                    <AnimatedProgressCircle
                       cx={center}
                       cy={center}
                       r={r3}
                       stroke="url(#minGrad)"
                       strokeWidth={strokeWidth}
-                      strokeDasharray={`${c3} ${c3}`}
-                      strokeDashoffset={strokeDashoffset3}
-                      strokeLinecap="round"
-                      fill="none"
-                      transform={`rotate(-90 ${center} ${center})`}
+                      percentage={p3 * 100}
+                      delay={300}
+                      duration={680}
+                      replayKey={isFocused && activeMainTab === "watch" ? "watch-active" : false}
                     />
                   </Svg>
                   <View style={styles.ringsCenterIcon}>

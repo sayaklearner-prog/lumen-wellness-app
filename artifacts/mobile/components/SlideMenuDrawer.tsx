@@ -66,32 +66,64 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
 
   const hiddenOffset = side === "left" ? -DRAWER_WIDTH : DRAWER_WIDTH;
   const [shouldRender, setShouldRender] = useState(isOpen);
-  const [webVisible, setWebVisible] = useState(false);
+  const backdropWebRef = useRef<View>(null);
+  const drawerWebRef = useRef<View>(null);
 
   const translateX = useRef(new Animated.Value(hiddenOffset)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (IS_WEB) {
-      if (isOpen) {
-        setShouldRender(true);
-        let raf1 = 0;
-        let raf2 = 0;
-        raf1 = requestAnimationFrame(() => {
-          raf2 = requestAnimationFrame(() => {
-            setWebVisible(true);
-          });
+    if (!IS_WEB) return;
+    if (isOpen) {
+      setShouldRender(true);
+      let raf1 = 0;
+      let raf2 = 0;
+      raf1 = requestAnimationFrame(() => {
+        const backdropNode = backdropWebRef.current as unknown as HTMLElement | null;
+        const drawerNode = drawerWebRef.current as unknown as HTMLElement | null;
+        if (backdropNode?.style) {
+          backdropNode.style.transition = "none";
+          backdropNode.style.opacity = "0";
+          backdropNode.style.willChange = "opacity";
+        }
+        if (drawerNode?.style) {
+          drawerNode.style.transition = "none";
+          drawerNode.style.transform = `translate3d(${hiddenOffset}px, 0, 0)`;
+          drawerNode.style.willChange = "transform";
+        }
+        raf2 = requestAnimationFrame(() => {
+          if (backdropNode?.style) {
+            backdropNode.style.transition = "opacity 210ms cubic-bezier(0.22, 1, 0.36, 1)";
+            backdropNode.style.opacity = "1";
+          }
+          if (drawerNode?.style) {
+            drawerNode.style.transition = "transform 250ms cubic-bezier(0.22, 1, 0.36, 1)";
+            drawerNode.style.transform = "translate3d(0, 0, 0)";
+          }
         });
-        return () => {
-          cancelAnimationFrame(raf1);
-          cancelAnimationFrame(raf2);
-        };
-      } else {
-        setWebVisible(false);
-        const timer = setTimeout(() => setShouldRender(false), 250);
-        return () => clearTimeout(timer);
+      });
+      return () => {
+        if (raf1) cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
+    } else {
+      const backdropNode = backdropWebRef.current as unknown as HTMLElement | null;
+      const drawerNode = drawerWebRef.current as unknown as HTMLElement | null;
+      if (backdropNode?.style) {
+        backdropNode.style.transition = "opacity 190ms cubic-bezier(0.4, 0, 1, 1)";
+        backdropNode.style.opacity = "0";
       }
+      if (drawerNode?.style) {
+        drawerNode.style.transition = "transform 210ms cubic-bezier(0.4, 0, 1, 1)";
+        drawerNode.style.transform = `translate3d(${hiddenOffset}px, 0, 0)`;
+      }
+      const timer = setTimeout(() => setShouldRender(false), 230);
+      return () => clearTimeout(timer);
     }
+  }, [isOpen, hiddenOffset]);
+
+  useEffect(() => {
+    if (IS_WEB) return;
 
     if (isOpen) {
       setShouldRender(true);
@@ -206,43 +238,9 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
 
   const isLeft = side === "left";
 
-  const backdropStyle = IS_WEB
-    ? [
-        styles.backdrop,
-        {
-          opacity: webVisible ? 1 : 0,
-          transition: "opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)",
-          willChange: "opacity",
-        } as any,
-      ]
-    : [styles.backdrop, { opacity: backdropOpacity }];
-
-  const drawerStyle = IS_WEB
-    ? [
-        styles.drawer,
-        isLeft ? styles.drawerLeft : styles.drawerRight,
-        {
-          transform: `translate3d(${webVisible ? 0 : hiddenOffset}px, 0, 0)`,
-          transition: "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
-          willChange: "transform",
-        } as any,
-      ]
-    : [
-        styles.drawer,
-        isLeft ? styles.drawerLeft : styles.drawerRight,
-        { transform: [{ translateX }] },
-      ];
-
-  return (
-    <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
-      {/* Backdrop */}
-      <Animated.View style={backdropStyle}>
-        <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
-      </Animated.View>
-
-      {/* Slide Drawer Panel */}
-      <Animated.View style={drawerStyle}>
-        {/* Top Header of Drawer */}
+  const drawerInner = (
+    <>
+      {/* Top Header of Drawer */}
         <View style={styles.drawerHeader}>
           <View style={styles.userProfileRow}>
             <View style={styles.avatarCircle}>
@@ -500,6 +498,41 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
 
           <View style={{ height: 30 }} />
         </ScrollView>
+    </>
+  );
+
+  if (IS_WEB) {
+    return (
+      <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
+        <View ref={backdropWebRef} style={[styles.backdrop, { opacity: 0 }]}>
+          <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+        </View>
+        <View
+          ref={drawerWebRef}
+          style={[styles.drawer, isLeft ? styles.drawerLeft : styles.drawerRight]}
+        >
+          {drawerInner}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={StyleSheet.absoluteFillObject} pointerEvents="box-none">
+      {/* Backdrop */}
+      <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+        <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
+      </Animated.View>
+
+      {/* Slide Drawer Panel */}
+      <Animated.View
+        style={[
+          styles.drawer,
+          isLeft ? styles.drawerLeft : styles.drawerRight,
+          { transform: [{ translateX }] },
+        ]}
+      >
+        {drawerInner}
       </Animated.View>
     </View>
   );

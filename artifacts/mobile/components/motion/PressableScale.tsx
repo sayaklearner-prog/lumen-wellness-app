@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import {
   Animated,
   Easing,
@@ -57,35 +57,114 @@ function PressableScaleWeb({
   ...rest
 }: PressableScaleProps) {
   const pressableRef = useRef<View>(null);
+  const pressedAtRef = useRef<number>(0);
+  const isPressedRef = useRef<boolean>(false);
+  const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const engagePressVisual = useCallback(() => {
+    if (disabled || isPressedRef.current) return;
+    if (releaseTimerRef.current) {
+      clearTimeout(releaseTimerRef.current);
+      releaseTimerRef.current = null;
+    }
+    if (cleanupTimerRef.current) {
+      clearTimeout(cleanupTimerRef.current);
+      cleanupTimerRef.current = null;
+    }
+    isPressedRef.current = true;
+    pressedAtRef.current = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const node = pressableRef.current as unknown as HTMLElement | null;
+    if (node?.style) {
+      node.style.willChange = "transform, opacity";
+      node.style.transition =
+        "transform 80ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 80ms cubic-bezier(0.25, 0.1, 0.25, 1)";
+      node.style.transform = `scale3d(${scaleTo}, ${scaleTo}, 1)`;
+      node.style.opacity = String(opacityTo);
+    }
+  }, [disabled, scaleTo, opacityTo]);
+
+  const releasePressVisual = useCallback((immediate = false) => {
+    if (!isPressedRef.current && !immediate) return;
+    isPressedRef.current = false;
+
+    const applyRelease = () => {
+      const node = pressableRef.current as unknown as HTMLElement | null;
+      if (!node?.style) return;
+      node.style.transition =
+        "transform 190ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 130ms ease-out";
+      node.style.transform = "scale3d(1, 1, 1)";
+      node.style.opacity = "1";
+      cleanupTimerRef.current = setTimeout(() => {
+        const current = pressableRef.current as unknown as HTMLElement | null;
+        if (current?.style && !isPressedRef.current) {
+          current.style.transition = "";
+          current.style.transform = "";
+          current.style.opacity = "";
+          current.style.willChange = "";
+        }
+      }, 210);
+    };
+
+    if (immediate) {
+      if (releaseTimerRef.current) {
+        clearTimeout(releaseTimerRef.current);
+        releaseTimerRef.current = null;
+      }
+      applyRelease();
+      return;
+    }
+
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const elapsed = now - pressedAtRef.current;
+    const minHoldMs = 70;
+    if (elapsed < minHoldMs) {
+      releaseTimerRef.current = setTimeout(() => {
+        releaseTimerRef.current = null;
+        applyRelease();
+      }, minHoldMs - elapsed);
+    } else {
+      applyRelease();
+    }
+  }, []);
+
+  useEffect(() => {
+    const node = pressableRef.current as unknown as HTMLElement | null;
+    if (!node || typeof node.addEventListener !== "function") return;
+
+    const onPointerDown = () => engagePressVisual();
+    const onPointerUp = () => releasePressVisual(false);
+    const onPointerCancel = () => releasePressVisual(true);
+
+    node.addEventListener("pointerdown", onPointerDown, { passive: true });
+    node.addEventListener("pointerup", onPointerUp, { passive: true });
+    node.addEventListener("pointercancel", onPointerCancel, { passive: true });
+    node.addEventListener("pointerleave", onPointerCancel, { passive: true });
+
+    return () => {
+      node.removeEventListener("pointerdown", onPointerDown);
+      node.removeEventListener("pointerup", onPointerUp);
+      node.removeEventListener("pointercancel", onPointerCancel);
+      node.removeEventListener("pointerleave", onPointerCancel);
+      if (releaseTimerRef.current) clearTimeout(releaseTimerRef.current);
+      if (cleanupTimerRef.current) clearTimeout(cleanupTimerRef.current);
+    };
+  }, [engagePressVisual, releasePressVisual]);
 
   const handlePressIn = useCallback(
     (e: GestureResponderEvent) => {
-      if (!disabled) {
-        const node = pressableRef.current as unknown as HTMLElement | null;
-        if (node?.style) {
-          node.style.transition =
-            "transform 85ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 85ms cubic-bezier(0.25, 0.1, 0.25, 1)";
-          node.style.transform = `scale3d(${scaleTo}, ${scaleTo}, 1)`;
-          node.style.opacity = String(opacityTo);
-        }
-      }
+      engagePressVisual();
       onPressIn?.(e);
     },
-    [disabled, scaleTo, opacityTo, onPressIn]
+    [engagePressVisual, onPressIn]
   );
 
   const handlePressOut = useCallback(
     (e: GestureResponderEvent) => {
-      const node = pressableRef.current as unknown as HTMLElement | null;
-      if (node?.style) {
-        node.style.transition =
-          "transform 190ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 120ms ease-out";
-        node.style.transform = "scale3d(1, 1, 1)";
-        node.style.opacity = "1";
-      }
+      releasePressVisual(false);
       onPressOut?.(e);
     },
-    [onPressOut]
+    [releasePressVisual, onPressOut]
   );
 
   const handlePress = useCallback(
