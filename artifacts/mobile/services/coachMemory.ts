@@ -7,7 +7,12 @@ import {
   getCoachMemories,
   saveCoachMemory,
   getProfileState,
+  getPlannerTasksForRange,
+  getCachedGcalEventsForRange,
+  formatDateKey,
   CoachMemoryRecord,
+  PlannerTaskRecord,
+  CachedGcalEventRecord,
   MealRecord,
   WorkoutRecord,
   SleepRecord,
@@ -15,6 +20,46 @@ import {
   ProfileRecord,
 } from "./db";
 import { ClinicalProfile, getStoredClinicalProfile } from "./clinicalProfile";
+import { fitnessWatchSensor } from "./fitnessWatchSensor";
+import { getCalendarConnection, isCalendarTokenValid } from "./googleAuth";
+import { addDaysToDateKey } from "./googleCalendarService";
+
+export interface ScheduleTimelineItem {
+  id: string;
+  source: "google_calendar" | "holiday" | "lumen_planner";
+  title: string;
+  dateKey: string;
+  startTime?: string;
+  endTime?: string;
+  isAllDay: boolean;
+  category: string;
+  priority?: string;
+  completed?: boolean;
+  calendarName?: string;
+  location?: string;
+  notes?: string;
+  startMinutes?: number;
+  endMinutes?: number;
+}
+
+export interface PlannerScheduleContext {
+  currentDateKey: string;
+  currentTimeStr: string;
+  currentTime24: string;
+  dayOfWeek: string;
+  timeZone: string;
+  googleConnected: boolean;
+  googleEmail?: string;
+  lastSyncAt?: string;
+  happeningNow: ScheduleTimelineItem[];
+  laterToday: ScheduleTimelineItem[];
+  anytimeToday: ScheduleTimelineItem[];
+  earlierToday: ScheduleTimelineItem[];
+  todayHolidays: ScheduleTimelineItem[];
+  upcomingDays: ScheduleTimelineItem[];
+  freeWindowsToday: Array<{ startTime: string; endTime: string; minutes: number }>;
+  summaryText: string;
+}
 
 export interface HealthContextModel {
   profile: {
@@ -72,16 +117,313 @@ export interface HealthContextModel {
     targetCups: number;
     ml: number;
   };
+  planner: PlannerScheduleContext;
   memories: CoachMemoryRecord[];
   compiledTelemetrySnapshot: string;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function minsToTime24(mins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+  return `${pad2(Math.floor(clamped / 60))}:${pad2(clamped % 60)}`;
+}
+
+function minsToTime12(mins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+  const h24 = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  const suffix = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${pad2(m)} ${suffix}`;
+}
+
+function formatIsoTime12(hhmm?: string): string {
+  if (!hhmm) return "";
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return hhmm;
+  return minsToTime12(h * 60 + m);
+}
+
+function formatDayHeading(dateKey: string, todayKey: string): string {
+  if (dateKey === todayKey) return "Today";
+  if (dateKey === addDaysToDateKey(todayKey, 1)) return "Tomorrow";
+  try {
+    const [y, m, d] = dateKey.split("-").map(Number);
+    const dt = new Date(y, (m || 1) - 1, d || 1);
+    return dt.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  } catch {
+    return dateKey;
+  }
+}
+
+function formatScheduleItemLine(item: ScheduleTimelineItem): string {
+  const timePart = item.isAllDay
+    ? "All Day"
+    : item.startTime && item.endTime
+      ? `${formatIsoTime12(item.startTime)}–${formatIsoTime12(item.endTime)}`
+      : item.startTime
+        ? formatIsoTime12(item.startTime)
+        : "Anytime";
+  const tags: string[] = [];
+  if (item.source === "holiday") tags.push("Holiday");
+  else if (item.source === "google_calendar") tags.push(item.calendarName || "Google Calendar");
+  else tags.push(`Planner • ${item.category}`);
+  if (item.completed) tags.push("DONE");
+  if (item.priority && item.priority !== "normal" && item.source === "lumen_planner") {
+    tags.push(`${item.priority.toUpperCase()} priority`);
+  }
+  const loc = item.location ? ` @ ${item.location}` : "";
+  return `• [${timePart}] ${item.title}${loc} (${tags.join(" | ")})`;
+}
+
+async function buildPlannerScheduleContext(now: Date): Promise<PlannerScheduleContext> {
+  const todayKey = formatDateKey(now);
+  const endKey = addDaysToDateKey(todayKey, 7);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const currentTime24 = minsToTime24(nowMinutes);
+  const currentTimeStr = minsToTime12(nowMinutes);
+
+  let dayOfWeek = "";
+  let timeZone = "Local";
+  try {
+    dayOfWeek = now.toLocaleDateString("en-US", { weekday: "long" });
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Local";
+  } catch {}
+
+  const [tasks, gcalEvents, conn] = await Promise.all([
+    getPlannerTasksForRange(todayKey, endKey, false).catch(() => [] as PlannerTaskRecord[]),
+    getCachedGcalEventsForRange(todayKey, endKey).catch(() => [] as CachedGcalEventRecord[]),
+    getCalendarConnection().catch(() => null),
+  ]);
+
+  const googleConnected = Boolean(conn && isCalendarTokenValid(conn));
+
+  const linkedTaskIds = new Set<string>();
+  const gcalById = new Map<string, CachedGcalEventRecord>();
+  for (const ev of gcalEvents) {
+    if (ev.id) gcalById.set(ev.id, ev);
+    if (ev.lumenTaskId) linkedTaskIds.add(ev.lumenTaskId);
+  }
+
+  const merged: ScheduleTimelineItem[] = [];
+
+  for (const task of tasks) {
+    let startMin: number | undefined;
+    let endMin: number | undefined;
+    let endTimeStr: string | undefined;
+
+    if (task.startTime) {
+      const [hh, mm] = task.startTime.split(":").map(Number);
+      if (!Number.isNaN(hh) && !Number.isNaN(mm)) {
+        startMin = hh * 60 + mm;
+        endMin = startMin + Math.max(10, task.durationMinutes || 30);
+        endTimeStr = minsToTime24(endMin);
+      }
+    }
+
+    const linkedEv = task.gcalEventId ? gcalById.get(task.gcalEventId) : undefined;
+    merged.push({
+      id: task.id,
+      source: "lumen_planner",
+      title: task.title,
+      dateKey: task.scheduledDate,
+      startTime: task.startTime,
+      endTime: endTimeStr,
+      isAllDay: false,
+      category: task.category,
+      priority: task.priority,
+      completed: task.completed,
+      calendarName: linkedEv?.calendarName,
+      notes: task.notes,
+      startMinutes: startMin,
+      endMinutes: endMin,
+    });
+  }
+
+  for (const ev of gcalEvents) {
+    if (ev.isLumenDigest) continue;
+    if (ev.lumenTaskId && tasks.some((t) => t.id === ev.lumenTaskId)) continue;
+    if (tasks.some((t) => t.gcalEventId && t.gcalEventId === ev.id)) continue;
+
+    let startMin: number | undefined;
+    let endMin: number | undefined;
+    let startTimeStr: string | undefined;
+    let endTimeStr: string | undefined;
+
+    if (!ev.isAllDay && ev.startIso) {
+      const sDt = new Date(ev.startIso);
+      if (!Number.isNaN(sDt.getTime())) {
+        startMin = sDt.getHours() * 60 + sDt.getMinutes();
+        startTimeStr = minsToTime24(startMin);
+        if (ev.endIso) {
+          const eDt = new Date(ev.endIso);
+          if (!Number.isNaN(eDt.getTime())) {
+            const rawDiff = Math.round((eDt.getTime() - sDt.getTime()) / 60000);
+            endMin = startMin + Math.max(15, Math.min(720, rawDiff || 30));
+            endTimeStr = minsToTime24(endMin);
+          }
+        }
+        if (endMin === undefined) {
+          endMin = startMin + 30;
+          endTimeStr = minsToTime24(endMin);
+        }
+      }
+    }
+
+    merged.push({
+      id: ev.id,
+      source: ev.isHoliday ? "holiday" : "google_calendar",
+      title: ev.summary,
+      dateKey: ev.dateKey,
+      startTime: startTimeStr,
+      endTime: endTimeStr,
+      isAllDay: ev.isAllDay,
+      category: ev.isHoliday ? "holiday" : ev.isLumenHealth ? "health" : "calendar",
+      calendarName: ev.calendarName,
+      location: ev.location,
+      notes: ev.description,
+      startMinutes: startMin,
+      endMinutes: endMin,
+    });
+  }
+
+  merged.sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+    if (a.isAllDay !== b.isAllDay) return a.isAllDay ? -1 : 1;
+    const am = a.startMinutes ?? 24 * 60 + 1;
+    const bm = b.startMinutes ?? 24 * 60 + 1;
+    return am - bm;
+  });
+
+  const happeningNow: ScheduleTimelineItem[] = [];
+  const laterToday: ScheduleTimelineItem[] = [];
+  const anytimeToday: ScheduleTimelineItem[] = [];
+  const earlierToday: ScheduleTimelineItem[] = [];
+  const todayHolidays: ScheduleTimelineItem[] = [];
+  const upcomingDays: ScheduleTimelineItem[] = [];
+
+  for (const item of merged) {
+    if (item.dateKey !== todayKey) {
+      if (item.dateKey > todayKey) {
+        upcomingDays.push(item);
+      }
+      continue;
+    }
+
+    if (item.source === "holiday") {
+      todayHolidays.push(item);
+      continue;
+    }
+
+    if (item.isAllDay || item.startMinutes === undefined) {
+      if (item.completed) earlierToday.push(item);
+      else anytimeToday.push(item);
+      continue;
+    }
+
+    const endM = item.endMinutes ?? item.startMinutes + 30;
+    if (item.completed) {
+      earlierToday.push(item);
+    } else if (item.startMinutes <= nowMinutes && nowMinutes < endM) {
+      happeningNow.push(item);
+    } else if (item.startMinutes > nowMinutes) {
+      laterToday.push(item);
+    } else {
+      earlierToday.push(item);
+    }
+  }
+
+  // Compute remaining free time blocks today (>= 20 min) from now through 23:00
+  const freeWindowsToday: Array<{ startTime: string; endTime: string; minutes: number }> = [];
+  const dayEndMin = 23 * 60;
+  let cursor = Math.max(nowMinutes, 6 * 60);
+
+  if (cursor < dayEndMin) {
+    const busy = [...happeningNow, ...laterToday]
+      .filter((i) => i.startMinutes !== undefined && i.endMinutes !== undefined)
+      .map((i) => ({
+        start: Math.max(cursor, i.startMinutes!),
+        end: Math.min(dayEndMin, i.endMinutes!),
+      }))
+      .filter((b) => b.end > b.start)
+      .sort((a, b) => a.start - b.start);
+
+    for (const block of busy) {
+      if (block.start - cursor >= 20) {
+        freeWindowsToday.push({
+          startTime: minsToTime12(cursor),
+          endTime: minsToTime12(block.start),
+          minutes: block.start - cursor,
+        });
+      }
+      cursor = Math.max(cursor, block.end);
+    }
+    if (dayEndMin - cursor >= 20) {
+      freeWindowsToday.push({
+        startTime: minsToTime12(cursor),
+        endTime: minsToTime12(dayEndMin),
+        minutes: dayEndMin - cursor,
+      });
+    }
+  }
+
+  const upcomingLines = upcomingDays
+    .slice(0, 28)
+    .map((item) => `• ${formatDayHeading(item.dateKey, todayKey)} — ${formatScheduleItemLine(item).slice(2)}`);
+
+  const summaryText = `CURRENT TIME: ${dayOfWeek}, ${todayKey} at ${currentTimeStr} (${timeZone})
+GOOGLE CALENDAR SYNC: ${googleConnected ? `CONNECTED (${conn?.connectedEmail || "Account linked"}${conn?.lastSyncAt ? `, synced ${new Date(conn.lastSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""})` : "NOT CONNECTED (showing local Lumen Planner tasks & cached events)"}
+${todayHolidays.length > 0 ? `HOLIDAYS TODAY:\n${todayHolidays.map(formatScheduleItemLine).join("\n")}\n` : ""}
+HAPPENING RIGHT NOW:
+${happeningNow.length > 0 ? happeningNow.map(formatScheduleItemLine).join("\n") : "• Nothing active at this exact minute."}
+
+UP NEXT / LATER TODAY:
+${laterToday.length > 0 ? laterToday.map(formatScheduleItemLine).join("\n") : "• No remaining timed events/tasks later today."}
+
+ALL-DAY / FLEXIBLE TASKS TODAY:
+${anytimeToday.length > 0 ? anytimeToday.map(formatScheduleItemLine).join("\n") : "• None"}
+
+FREE TIME WINDOWS REMAINING TODAY:
+${freeWindowsToday.length > 0 ? freeWindowsToday.slice(0, 4).map((w) => `• ${w.startTime} – ${w.endTime} (${w.minutes}m open)`).join("\n") : "• Day schedule is nearly wrapped up / late night."}
+
+EARLIER TODAY / COMPLETED:
+${earlierToday.length > 0 ? earlierToday.slice(-6).map(formatScheduleItemLine).join("\n") : "• None"}
+
+UPCOMING PLANS (NEXT 7 DAYS):
+${upcomingLines.length > 0 ? upcomingLines.join("\n") : "• No upcoming events or tasks scheduled in the next 7 days."}`;
+
+  return {
+    currentDateKey: todayKey,
+    currentTimeStr,
+    currentTime24,
+    dayOfWeek,
+    timeZone,
+    googleConnected,
+    googleEmail: conn?.connectedEmail,
+    lastSyncAt: conn?.lastSyncAt,
+    happeningNow,
+    laterToday,
+    anytimeToday,
+    earlierToday,
+    todayHolidays,
+    upcomingDays,
+    freeWindowsToday,
+    summaryText,
+  };
+}
+
 /**
  * Builds the comprehensive, real-time Health Context Model
- * by aggregating data from all SQLite master database tables.
+ * by aggregating data from all SQLite master database tables and Google Planner.
  */
 export async function buildFullHealthContextModel(): Promise<HealthContextModel> {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const todayStr = formatDateKey(now);
   const [
     profileState,
     meals,
@@ -91,6 +433,7 @@ export async function buildFullHealthContextModel(): Promise<HealthContextModel>
     hydrationCups,
     memories,
     clinicalProfile,
+    planner,
   ] = await Promise.all([
     getProfileState(),
     getMeals(todayStr),
@@ -100,6 +443,7 @@ export async function buildFullHealthContextModel(): Promise<HealthContextModel>
     getHydrationToday(),
     getCoachMemories(),
     getStoredClinicalProfile(),
+    buildPlannerScheduleContext(now),
   ]);
 
   // 1. Profile
@@ -113,12 +457,11 @@ export async function buildFullHealthContextModel(): Promise<HealthContextModel>
     clinical: clinicalProfile,
   };
 
-  // 2. Nutrition
-  const todayMeals = meals.filter((m) => m.loggedAt.startsWith(todayStr));
-  const totalCalories = todayMeals.reduce((acc, m) => acc + (m.calories || 0), 0);
-  const totalProtein = todayMeals.reduce((acc, m) => acc + (m.proteinGrams || 0), 0);
-  const totalCarbs = todayMeals.reduce((acc, m) => acc + (m.carbsGrams || 0), 0);
-  const totalFat = todayMeals.reduce((acc, m) => acc + (m.fatGrams || 0), 0);
+  // 2. Nutrition (already local-date filtered by getMeals)
+  const totalCalories = meals.reduce((acc, m) => acc + (m.calories || 0), 0);
+  const totalProtein = meals.reduce((acc, m) => acc + (m.proteinGrams || 0), 0);
+  const totalCarbs = meals.reduce((acc, m) => acc + (m.carbsGrams || 0), 0);
+  const totalFat = meals.reduce((acc, m) => acc + (m.fatGrams || 0), 0);
 
   const nutrition = {
     totalCalories: totalCalories,
@@ -128,8 +471,8 @@ export async function buildFullHealthContextModel(): Promise<HealthContextModel>
     proteinTarget: profile.proteinTarget,
     totalCarbs: totalCarbs,
     totalFat: totalFat,
-    mealsCount: todayMeals.length,
-    mealsList: todayMeals.map((m) => ({
+    mealsCount: meals.length,
+    mealsList: meals.map((m) => ({
       name: m.name,
       calories: m.calories,
       mealType: m.mealType,
@@ -138,10 +481,10 @@ export async function buildFullHealthContextModel(): Promise<HealthContextModel>
   };
 
   // 3. Activity
-  const todayWorkouts = workouts.filter((w) => w.loggedAt.startsWith(todayStr));
-  const workoutBurn = todayWorkouts.reduce((acc, w) => acc + (w.caloriesBurned || 0), 0);
-  const steps = 0; // Live sensor / dashboard steps
-  const stepsBurn = Math.round(steps * 0.045);
+  const workoutBurn = workouts.reduce((acc, w) => acc + (w.caloriesBurned || 0), 0);
+  const sensorSnap = fitnessWatchSensor.getSnapshot();
+  const steps = Math.max(0, sensorSnap.dailySteps || 0);
+  const stepsBurn = sensorSnap.dailyActiveCalories > 0 ? sensorSnap.dailyActiveCalories : Math.round(steps * 0.045);
   const totalActiveBurn = workoutBurn + stepsBurn;
 
   const activity = {
@@ -149,8 +492,8 @@ export async function buildFullHealthContextModel(): Promise<HealthContextModel>
     stepsTarget: profile.stepsTarget,
     stepsPercent: Math.min(100, Math.round((steps / profile.stepsTarget) * 100)),
     activeCaloriesBurned: totalActiveBurn,
-    workoutsCount: todayWorkouts.length,
-    workoutsList: todayWorkouts.map((w) => ({
+    workoutsCount: workouts.length,
+    workoutsList: workouts.map((w) => ({
       type: w.type,
       duration: w.durationMinutes,
       calories: w.caloriesBurned,
@@ -220,13 +563,13 @@ Daily Calorie Target: ${profile.calorieTarget} kcal | Protein Target: ${profile.
 - Consumed: ${nutrition.totalCalories} / ${nutrition.calorieTarget} kcal (${nutrition.calorieRemaining} kcal remaining)
 - Macronutrients: Protein: ${nutrition.totalProtein}g (Goal: ${nutrition.proteinTarget}g), Carbs: ${nutrition.totalCarbs}g, Fat: ${nutrition.totalFat}g
 - Logged Meals (${nutrition.mealsCount}):
-${mealItemsSummary}
+${mealItemsSummary || "None logged yet."}
 
 2. ACTIVITY & EXERCISE:
 - Steps: ${activity.steps.toLocaleString()} / ${activity.stepsTarget.toLocaleString()} steps (${activity.stepsPercent}% of goal)
 - Total Active Burn: ${activity.activeCaloriesBurned} kcal
 - Completed Workouts:
-${workoutItemsSummary}
+${workoutItemsSummary || "None logged yet."}
 
 3. SLEEP & RECOVERY:
 - Last Sleep Duration: ${sleep.durationHours}h (Target: ${sleep.targetHours}h) - ${sleep.quality} (${sleep.status})
@@ -240,7 +583,10 @@ ${workoutItemsSummary}
 5. HYDRATION:
 - Water: ${hydration.cups} / ${hydration.targetCups} cups (${hydration.ml} ml)
 
-6. PERSISTENT LONG-TERM MEMORIES & PREFERENCES:
+6. GOOGLE CALENDAR & HEALTH PLANNER SCHEDULE:
+${planner.summaryText}
+
+7. PERSISTENT LONG-TERM MEMORIES & PREFERENCES:
 ${memoryFactsSummary || "None recorded yet."}
 -------------------------------------------------`;
 
@@ -251,6 +597,7 @@ ${memoryFactsSummary || "None recorded yet."}
     sleep,
     screenTime: screen,
     hydration,
+    planner,
     memories,
     compiledTelemetrySnapshot,
   };
@@ -329,6 +676,65 @@ export function generateLocalCoachResponse(
   const s = context.sleep;
   const scr = context.screenTime;
   const hyd = context.hydration;
+  const pl = context.planner;
+
+  // 0. GOOGLE PLANNER & SCHEDULE ("NOW", "NEXT", "LATER", "CALENDAR", "PLANS")
+  if (
+    query.includes("schedule") ||
+    query.includes("calendar") ||
+    query.includes("planner") ||
+    query.includes("plan") ||
+    query.includes("upcoming") ||
+    query.includes("later") ||
+    query.includes("next") ||
+    query.includes("right now") ||
+    query.includes("what do i have") ||
+    query.includes("agenda") ||
+    query.includes("meeting") ||
+    query.includes("holiday") ||
+    query.includes("tomorrow") ||
+    query.includes("this week") ||
+    query.includes("free time") ||
+    query.includes("task") ||
+    query.includes("event")
+  ) {
+    const nowBlock =
+      pl.happeningNow.length > 0
+        ? pl.happeningNow.map(formatScheduleItemLine).join("\n")
+        : "• Nothing active right now.";
+    const laterBlock =
+      pl.laterToday.length > 0
+        ? pl.laterToday.map(formatScheduleItemLine).join("\n")
+        : "• No timed plans left later today.";
+    const anytimeBlock =
+      pl.anytimeToday.length > 0
+        ? `\n\n📌 **Flexible / All-Day Today**:\n${pl.anytimeToday.map(formatScheduleItemLine).join("\n")}`
+        : "";
+    const holidayBlock =
+      pl.todayHolidays.length > 0
+        ? `\n\n🎉 **Holidays Today**:\n${pl.todayHolidays.map(formatScheduleItemLine).join("\n")}`
+        : "";
+    const upcomingBlock =
+      pl.upcomingDays.length > 0
+        ? pl.upcomingDays
+            .slice(0, 8)
+            .map((item) => `• **${formatDayHeading(item.dateKey, pl.currentDateKey)}** — ${formatScheduleItemLine(item).slice(2)}`)
+            .join("\n")
+        : "• No upcoming events or tasks scheduled in the next 7 days.";
+    const openWindowHint =
+      pl.freeWindowsToday.length > 0
+        ? `Best remaining open block today: **${pl.freeWindowsToday[0].startTime} – ${pl.freeWindowsToday[0].endTime}** (${pl.freeWindowsToday[0].minutes}m open) — ideal for a focused workout, meal prep, or wind-down.`
+        : "Your timed blocks for today are nearly complete — prioritize sleep recovery tonight.";
+
+    return (
+      `Here is your live **Google Calendar & Health Planner Schedule** as of **${pl.currentTimeStr}** (${pl.dayOfWeek}):\n\n` +
+      `⏱️ **Happening Right Now**:\n${nowBlock}\n\n` +
+      `⏭️ **Up Next / Later Today**:\n${laterBlock}` +
+      `${anytimeBlock}${holidayBlock}\n\n` +
+      `📅 **Upcoming (Next 7 Days)**:\n${upcomingBlock}\n\n` +
+      `💡 **Coach Scheduling Insight**:\n${openWindowHint}`
+    );
+  }
 
   // 1. NUTRITION & CALORIE / PROTEIN INQUIRIES
   if (
@@ -463,15 +869,23 @@ export function generateLocalCoachResponse(
     query.includes("hey") ||
     query.includes("check in")
   ) {
+    const nextPlanLine =
+      pl.happeningNow.length > 0
+        ? `⏱️ **Now**: **${pl.happeningNow[0].title}** (until ${formatIsoTime12(pl.happeningNow[0].endTime) || "done"})`
+        : pl.laterToday.length > 0
+          ? `📅 **Next Up**: **${pl.laterToday[0].title}** at ${formatIsoTime12(pl.laterToday[0].startTime)}`
+          : `📅 **Schedule**: ${pl.anytimeToday.length > 0 ? `${pl.anytimeToday.length} flexible task(s) today` : "No timed events remaining today"}`;
+
     return (
       `Hello ${p.name}! Here is your unified **Lumen Bio-Intelligence Overview**:\n\n` +
       `🥗 **Nutrition**: **${n.totalCalories}** / ${n.calorieTarget} kcal (${n.totalProtein}g protein)\n` +
       `🏃 **Activity**: **${a.steps.toLocaleString()}** steps • **${a.activeCaloriesBurned} kcal** active burn\n` +
       `🌙 **Sleep**: **${s.durationHours}h** (${s.quality} restoration)\n` +
       `📱 **Screen**: **${scr.hoursStr}** (${scr.status})\n` +
-      `💧 **Water**: **${hyd.cups}** / 8 cups\n\n` +
+      `💧 **Water**: **${hyd.cups}** / 8 cups\n` +
+      `${nextPlanLine}\n\n` +
       `🎯 **Coach Insight**:\n` +
-      `Your physical momentum is steady today. Focus on closing your hydration target and logging your evening meal to wrap up a strong day in ${p.mode.toUpperCase()} mode!`
+      `Your physical momentum is steady today. Focus on closing your hydration target and organizing your next blocks smoothly in ${p.mode.toUpperCase()} mode!`
     );
   }
 

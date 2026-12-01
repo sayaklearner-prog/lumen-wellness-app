@@ -158,17 +158,22 @@ LIVE BIOMARKERS TODAY:
 5. HYDRATION:
    - Water Intake: ${context.hydration.cups} cups (${context.hydration.ml} ml) / Target: ${context.hydration.targetCups} cups
 
+6. GOOGLE CALENDAR & HEALTH PLANNER SCHEDULE (LIVE TIME-AWARE CONTEXT):
+------------------------------------------------------------------------
+${context.planner.summaryText}
+
 USER LONG-TERM HEALTH MEMORIES & PREFERENCES:
 --------------------------------------------
 ${context.memories && context.memories.length > 0 ? context.memories.map((m) => `• [${m.category.toUpperCase()}]: ${m.keyFact}`).join("\n") : "None recorded yet."}
 
 INSTRUCTIONS FOR YOUR RESPONSE:
 ===============================
-1. Always ground your analysis directly in the user's specific numbers and biological targets.
-2. Provide actionable, science-based recommendations (Huberman / Attia / WHOOP / Oura standard).
-3. If the user asks about meals, macros, workouts, recovery, sleep, or screen time, provide clear, encouraging, direct insights.
-4. Format your response cleanly in GitHub Markdown using bold headings, bullet points, and crisp action steps.
-5. Be concise yet deeply knowledgeable. Avoid generic filler.`;
+1. Always ground your analysis directly in the user's specific numbers, current local time (${context.planner.currentTimeStr}), and biological targets.
+2. You have full visibility into the user's **Google Calendar events, Holidays, and Lumen Health Planner tasks** (what is happening RIGHT NOW, what comes LATER TODAY, open FREE TIME WINDOWS, and UPCOMING PLANS over the next 7 days). Whenever they ask what they have now, next, later, or how to fit workouts/meals/focus/sleep around their day, answer specifically using those exact events, times, and open gaps.
+3. Never claim you added/edited/deleted a calendar event yourself — if they ask to add or change a task/event, give them the exact recommended time slot and tell them they can tap it into the **Calendar / Planner** tab.
+4. Provide actionable, science-based recommendations (Huberman / Attia / WHOOP / Oura standard).
+5. Format your response cleanly in GitHub Markdown using bold headings, bullet points, and crisp action steps.
+6. Be concise yet deeply knowledgeable. Avoid generic filler.`;
 }
 
 export interface ChatMessage {

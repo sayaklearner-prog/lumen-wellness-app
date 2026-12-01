@@ -14,6 +14,7 @@ import {
   Linking,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useIsFocused } from "@react-navigation/native";
 import {
   useGetProfile,
   useListConversations,
@@ -44,6 +45,7 @@ import {
   Zap,
   X,
   Key,
+  CalendarDays,
 } from "lucide-react-native";
 import { speakText, stopSpeaking, parseVoiceCommand } from "@/services/voice";
 import { useSlideMenu } from "@/context/SlideMenuContext";
@@ -55,7 +57,13 @@ import {
   saveCoachMessage,
   clearCoachMessages,
   CoachMessageRecord,
+  formatDateKey,
 } from "@/services/db";
+import { getCalendarConnection, isCalendarTokenValid } from "@/services/googleAuth";
+import {
+  addDaysToDateKey,
+  pullAndReconcileGoogleCalendar,
+} from "@/services/googleCalendarService";
 import {
   buildFullHealthContextModel,
   extractAndStoreMemories,
@@ -114,6 +122,7 @@ function FormattedMessage({ content, isUser }: { content: string; isUser: boolea
 
 export default function CoachScreen() {
   const insets = useSafeAreaInsets();
+  const isFocused = useIsFocused();
   const qc = useQueryClient();
   const { openLeftMenu } = useSlideMenu();
   const scrollViewRef = useRef<ScrollView>(null);
@@ -172,7 +181,7 @@ export default function CoachScreen() {
             id: `msg-${Date.now()}`,
             conversationId: "1",
             role: "assistant",
-            content: `Hello ${ctx.profile.name}! I am Lumen Coach, your personalized bio-intelligence advisor.\n\nMy Memory Engine is connected to your **Nutrition** (${ctx.nutrition.totalCalories} kcal), **Sleep** (${ctx.sleep.durationHours}h), **Activity** (${ctx.activity.steps.toLocaleString()} steps), and **Screen Time** (${ctx.screenTime.hoursStr}).\n\nHow can I help optimize your recovery and performance today?`,
+            content: `Hello ${ctx.profile.name}! I am Lumen Coach, your personalized bio-intelligence advisor.\n\nMy Memory Engine is connected to your **Nutrition** (${ctx.nutrition.totalCalories} kcal), **Sleep** (${ctx.sleep.durationHours}h), **Activity** (${ctx.activity.steps.toLocaleString()} steps), **Screen Time** (${ctx.screenTime.hoursStr}), and your live **Google Calendar & Health Planner**.\n\nAsk me anything about your biometrics or what you have planned right now and coming up next!`,
             timestamp: new Date().toISOString(),
           };
           await saveCoachMessage(welcomeMsg);
@@ -184,6 +193,39 @@ export default function CoachScreen() {
     }
     initChatAndContext();
   }, []);
+
+  // Refresh live schedule & biometric context whenever Coach tab focuses (and silently sync GCal if stale)
+  useEffect(() => {
+    if (!isFocused) return;
+    let active = true;
+    async function refreshOnFocus() {
+      try {
+        const fresh = await buildFullHealthContextModel();
+        if (active) setHealthContext(fresh);
+
+        const conn = await getCalendarConnection().catch(() => null);
+        if (conn && isCalendarTokenValid(conn)) {
+          const lastMs = conn.lastSyncAt ? new Date(conn.lastSyncAt).getTime() : 0;
+          if (!lastMs || Date.now() - lastMs > 2 * 60 * 1000) {
+            const todayKey = formatDateKey();
+            await pullAndReconcileGoogleCalendar(
+              todayKey,
+              addDaysToDateKey(todayKey, 7),
+              conn
+            );
+            if (active) {
+              const afterSync = await buildFullHealthContextModel();
+              if (active) setHealthContext(afterSync);
+            }
+          }
+        }
+      } catch {}
+    }
+    refreshOnFocus();
+    return () => {
+      active = false;
+    };
+  }, [isFocused]);
 
   // Auto-select or create conversation
   useEffect(() => {
@@ -197,11 +239,9 @@ export default function CoachScreen() {
     const cleanText = text.trim();
     setInputText("");
 
-    // 1. Instant Context Access (use in-memory context if present for 0ms delay)
-    const currentContext = healthContext || (await buildFullHealthContextModel());
-    if (!healthContext) {
-      setHealthContext(currentContext);
-    }
+    // 1. Always rebuild fresh time-aware Schedule + Biometric context before answering
+    const currentContext = await buildFullHealthContextModel();
+    setHealthContext(currentContext);
 
     // 2. Prepare user message and assistant placeholder
     const userMsgId = `u-${Date.now()}`;
@@ -405,6 +445,11 @@ export default function CoachScreen() {
   };
 
   const suggestedPrompts = [
+    {
+      text: "Schedule & Next Plans",
+      action:
+        "Look at my Google Calendar and Health Planner—what do I have scheduled right now and coming up next, and how should I plan my day?",
+    },
     { text: "Bio-Intelligence Summary", action: "Give me an AI summary of my progress today." },
     { text: "Nutrition & Macros Status", action: "How is my calorie, protein, and nutrition status today?" },
     { text: "Sleep & Circadian Analysis", action: "How was my sleep recovery and bedtime rhythm?" },
@@ -476,7 +521,15 @@ export default function CoachScreen() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
             <View style={styles.pulseGreenDot} />
             <Text style={styles.contextPillText} numberOfLines={1}>
-              Memory Engine Active • 5 Live Telemetry Streams Connected
+              {healthContext
+                ? `Memory Engine • Bio + ${
+                    healthContext.planner.googleConnected ? "Google Calendar" : "Planner"
+                  } (${
+                    healthContext.planner.happeningNow.length +
+                    healthContext.planner.laterToday.length +
+                    healthContext.planner.anytimeToday.length
+                  } today)`
+                : "Memory Engine Active • 6 Live Telemetry Streams Connected"}
             </Text>
           </View>
           {showContextRadar ? (
@@ -489,7 +542,7 @@ export default function CoachScreen() {
         {/* Expandable Live Context Telemetry Radar */}
         {showContextRadar && healthContext && (
           <View style={styles.contextRadarDrawer}>
-            <Text style={styles.radarSectionTitle}>LIVE BIO-TELEMETRY CONTEXT SNAPSHOT</Text>
+            <Text style={styles.radarSectionTitle}>LIVE BIO-TELEMETRY & PLANNER SNAPSHOT</Text>
 
             <View style={styles.radarMetricsGrid}>
               <View style={styles.radarMetricCard}>
@@ -527,6 +580,38 @@ export default function CoachScreen() {
                 <Text style={styles.radarCardVal}>{healthContext.screenTime.hoursStr}</Text>
                 <Text style={styles.radarCardSub}>{healthContext.screenTime.status}</Text>
               </View>
+            </View>
+
+            {/* Google Calendar & Planner Schedule Context Card */}
+            <View style={styles.plannerRadarCard}>
+              <View style={styles.plannerRadarHeader}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                  <CalendarDays size={12} color="#10b981" />
+                  <Text style={styles.plannerRadarTitle}>
+                    {healthContext.planner.googleConnected
+                      ? "GOOGLE CALENDAR & PLANNER SYNCED"
+                      : "LOCAL HEALTH PLANNER"}
+                  </Text>
+                </View>
+                <Text style={styles.plannerRadarTime}>
+                  {healthContext.planner.currentTimeStr}
+                </Text>
+              </View>
+              <Text style={styles.plannerRadarLine} numberOfLines={1}>
+                Now:{" "}
+                {healthContext.planner.happeningNow[0]?.title ||
+                  "Free right now"}
+              </Text>
+              <Text style={styles.plannerRadarLine} numberOfLines={1}>
+                Next:{" "}
+                {healthContext.planner.laterToday[0]
+                  ? `${healthContext.planner.laterToday[0].startTime || ""} ${
+                      healthContext.planner.laterToday[0].title
+                    }`.trim()
+                  : healthContext.planner.upcomingDays[0]
+                    ? `${healthContext.planner.upcomingDays[0].dateKey}: ${healthContext.planner.upcomingDays[0].title}`
+                    : "No upcoming events in the next 7 days"}
+              </Text>
             </View>
 
             {/* Long-Term Memory Vectors */}
@@ -917,6 +1002,38 @@ const styles = StyleSheet.create({
     color: THEME.colors.cardTextTertiary,
     fontSize: 9,
     marginTop: 1,
+  },
+  plannerRadarCard: {
+    backgroundColor: "rgba(16, 185, 129, 0.08)",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.24)",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+    gap: 3,
+  },
+  plannerRadarHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 2,
+  },
+  plannerRadarTitle: {
+    color: "#34d399",
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+  },
+  plannerRadarTime: {
+    color: THEME.colors.textOnDarkSecondary,
+    fontSize: 9.5,
+    fontWeight: "700",
+  },
+  plannerRadarLine: {
+    color: THEME.colors.textOnDarkPrimary,
+    fontSize: 11,
+    fontWeight: "600",
   },
   memoryVectorsSection: {
     borderTopWidth: 1,
