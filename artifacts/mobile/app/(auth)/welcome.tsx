@@ -10,7 +10,6 @@ import {
   Platform,
   Modal,
   TextInput,
-  Alert,
   ScrollView,
   useWindowDimensions,
   NativeSyntheticEvent,
@@ -31,6 +30,7 @@ import {
   parseGoogleAuthRedirect,
 } from "@/services/googleAuth";
 import { authService } from "@/services/authService";
+import { showToast } from "@/services/appFeedback";
 import { sheetsTelemetryService } from "@/services/sheetsTelemetryService";
 import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import {
@@ -236,7 +236,7 @@ export default function WelcomeScreen() {
       }
     } catch (err: any) {
       setIsSigningInGoogle(false);
-      Alert.alert("Google Sign-In Error", "Could not open Google login page: " + err?.message);
+      showToast("Google Sign-In Error", "Could not open Google login page: " + err?.message, "error");
     }
   };
 
@@ -1654,7 +1654,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   googleSigningInAccount: {
-    color: "#d4f933",
+    color: "#34d399",
     fontSize: 13,
     fontWeight: "700",
   },
@@ -1757,7 +1757,7 @@ const styles = StyleSheet.create({
     flex: 2,
     height: 48,
     borderRadius: 24,
-    backgroundColor: "#d4f933",
+    backgroundColor: "#10b981",
     alignItems: "center",
     justifyContent: "center",
   },

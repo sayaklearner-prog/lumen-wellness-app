@@ -1,15 +1,10 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Pressable,
   Platform,
   TextInput,
-  Alert,
   Modal,
 } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as Haptics from "expo-haptics";
 import { FadeGlideView } from "@/components/motion/FadeGlideView";
@@ -55,10 +50,12 @@ import THEME from "@/constants/theme";
 import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import {
   analyzeFoodImageWithGemini,
+  compressImageDataUrl,
   estimateNutritionFromFoodDescription,
   getGeminiApiKey,
   isValidGeminiApiKey,
 } from "@/services/geminiAi";
+import { showAlert } from "@/services/appFeedback";
 import { NutritionWeekStrip } from "@/components/nutrition/NutritionWeekStrip";
 import { MetabolicHeroCard } from "@/components/nutrition/MetabolicHeroCard";
 import { MetabolicContextStrip } from "@/components/nutrition/MetabolicContextStrip";
@@ -71,6 +68,11 @@ import {
 import { MealTimelineSection } from "@/components/nutrition/MealTimelineSection";
 
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const sanitizeMealsForStorageMirror = (list: MealRecord[]): MealRecord[] =>
+  list.map((m) =>
+    m.photoUrl?.startsWith("data:") ? { ...m, photoUrl: undefined } : m
+  );
 
 const triggerHaptic = (style: "light" | "medium" | "heavy" | "success" = "light") => {
   if (Platform.OS === "web") return;
@@ -313,7 +315,10 @@ export default function NutritionScreen() {
     const updatedLocal = [mealToSave, ...localMeals];
     setLocalMeals(updatedLocal);
     try {
-      await storage.setItem("lumen_local_meals", JSON.stringify(updatedLocal));
+      await storage.setItem(
+        "lumen_local_meals",
+        JSON.stringify(sanitizeMealsForStorageMirror(updatedLocal))
+      );
     } catch (e) {
       console.warn("Storage save error:", e);
     }
@@ -360,7 +365,10 @@ export default function NutritionScreen() {
       qc.invalidateQueries({ queryKey: getGetTodayDashboardQueryKey() });
       showToast(`Logged ${mealToSave.name} · ${mealToSave.calories} kcal`);
     } catch {
-      await queueOfflineLog("meal", "/api/meals", mealToSave);
+      const queuePayload = mealToSave.photoUrl?.startsWith("data:")
+        ? { ...mealToSave, photoUrl: undefined }
+        : mealToSave;
+      await queueOfflineLog("meal", "/api/meals", queuePayload);
       showToast(`Saved locally · ${mealToSave.name} (${mealToSave.calories} kcal)`);
     }
   };
@@ -409,14 +417,14 @@ export default function NutritionScreen() {
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert("Permission Required", "Camera permission is required to photograph your meal.");
+        showAlert("Permission Required", "Camera permission is required to photograph your meal.");
         return;
       }
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.8,
+        quality: 0.55,
         base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -424,7 +432,7 @@ export default function NutritionScreen() {
         await processImageForNutrition(asset.uri, asset.base64);
       }
     } catch (err: any) {
-      Alert.alert("Camera Error", err?.message || "Could not open camera");
+      showAlert("Camera Error", err?.message || "Could not open camera");
     }
   };
 
@@ -436,14 +444,14 @@ export default function NutritionScreen() {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert("Permission Required", "Gallery permission is required to select food photos.");
+        showAlert("Permission Required", "Gallery permission is required to select food photos.");
         return;
       }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.8,
+        quality: 0.55,
         base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -451,7 +459,7 @@ export default function NutritionScreen() {
         await processImageForNutrition(asset.uri, asset.base64);
       }
     } catch (err: any) {
-      Alert.alert("Gallery Error", err?.message || "Could not open photo gallery");
+      showAlert("Gallery Error", err?.message || "Could not open photo gallery");
     }
   };
 
@@ -459,9 +467,11 @@ export default function NutritionScreen() {
     const file = e.target?.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        const dataUrl = reader.result as string;
-        processImageForNutrition(dataUrl, dataUrl);
+      reader.onloadend = async () => {
+        const rawDataUrl = reader.result as string;
+        const compressed = await compressImageDataUrl(rawDataUrl, 480, 0.6);
+        const safeUri = compressed.dataUrl || rawDataUrl;
+        processImageForNutrition(safeUri, safeUri);
       };
       reader.readAsDataURL(file);
     }
@@ -512,7 +522,7 @@ export default function NutritionScreen() {
   const handleEstimateFoodNutrition = async (queryParam?: string) => {
     const textToAnalyze = (queryParam || aiFoodQuery).trim();
     if (!textToAnalyze) {
-      Alert.alert(
+      showAlert(
         "Food Name Required",
         "Please enter a food or meal name to estimate (e.g. '2 boiled eggs & toast')."
       );
@@ -574,7 +584,7 @@ export default function NutritionScreen() {
   const handleAutoFillManualFromAi = async () => {
     const textToAnalyze = foodName.trim();
     if (!textToAnalyze) {
-      Alert.alert(
+      showAlert(
         "Name Required",
         "Please type a food name first (e.g. '2 boiled eggs and toast' or 'Grilled salmon bowl')."
       );
@@ -592,7 +602,7 @@ export default function NutritionScreen() {
       if (res.mealType) setMealType(res.mealType as MealSlotType);
       triggerHaptic("success");
     } catch (e: any) {
-      Alert.alert("Auto-Fill Note", e?.message || "Could not estimate macros for this item.");
+      showAlert("Auto-Fill Note", e?.message || "Could not estimate macros for this item.");
     } finally {
       setIsAutoFillingManual(false);
     }
@@ -653,7 +663,7 @@ export default function NutritionScreen() {
   };
 
   const handleDeleteMeal = (id: string, name: string) => {
-    Alert.alert("Remove Meal", `Remove "${name}" from your nutrition log?`, [
+    showAlert("Remove Meal", `Remove "${name}" from your nutrition log?`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
@@ -664,7 +674,10 @@ export default function NutritionScreen() {
           const remainingLocal = localMeals.filter((m) => String(m.id) !== String(id));
           setLocalMeals(remainingLocal);
           try {
-            await storage.setItem("lumen_local_meals", JSON.stringify(remainingLocal));
+            await storage.setItem(
+              "lumen_local_meals",
+              JSON.stringify(sanitizeMealsForStorageMirror(remainingLocal))
+            );
           } catch {}
 
           qc.setQueryData(getListMealsQueryKey(), (old: any) =>

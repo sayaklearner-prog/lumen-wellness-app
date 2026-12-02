@@ -1,4 +1,4 @@
-import React, { useState, memo } from "react";
+import React, { useState, useEffect, memo } from "react";
 import {
   View,
   Text,
@@ -6,17 +6,17 @@ import {
   Modal,
   Pressable,
   Platform,
-  Alert,
 } from "react-native";
+import * as Haptics from "expo-haptics";
 import { Moon, X, Minus, Plus, Check } from "lucide-react-native";
 import THEME from "@/constants/theme";
 import { SleepRecord, saveSleepSession } from "@/services/db";
 import { storage } from "@/services/storage";
+import { showToast } from "@/services/appFeedback";
 
 const triggerHaptic = (style?: string) => {
   if (Platform.OS === "web") return;
   try {
-    const Haptics = require("expo-haptics");
     if (style === "success") {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } else {
@@ -43,6 +43,13 @@ export const SleepModal = memo(function SleepModal({
   const [sleepHoursLogged, setSleepHoursLogged] = useState(initialHours);
   const [sleepQuality, setSleepQuality] = useState(initialQuality);
 
+  useEffect(() => {
+    if (visible) {
+      setSleepHoursLogged(initialHours);
+      setSleepQuality(initialQuality);
+    }
+  }, [visible, initialHours, initialQuality]);
+
   const handleSaveSleepSession = async () => {
     triggerHaptic("success");
     const sleepRecord: SleepRecord = {
@@ -68,42 +75,42 @@ export const SleepModal = memo(function SleepModal({
       console.warn("[SleepModal] Save error:", err);
     }
 
-    if (onSaved) {
-      onSaved(sleepRecord);
-    }
+    onSaved?.(sleepRecord);
     onClose();
-    Alert.alert("Sleep Logged", `Recorded ${sleepHoursLogged}h of ${sleepQuality.toLowerCase()} sleep.`);
+    showToast(
+      "Sleep Logged",
+      `Recorded ${sleepHoursLogged}h of ${sleepQuality.toLowerCase()} sleep.`,
+      "success"
+    );
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
         <View style={styles.modalPanel}>
+          <View style={styles.specularRim} pointerEvents="none" />
+          <View style={styles.grabberBar} />
+
           <View style={styles.modalHeader}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <View style={[styles.modalIconBox, { backgroundColor: "rgba(245, 158, 11, 0.15)" }]}>
-                <Moon size={18} color="#f59e0b" />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <View style={[styles.modalIconBox, { backgroundColor: "rgba(245, 158, 11, 0.14)" }]}>
+                <Moon size={18} color="#fbbf24" />
               </View>
               <View>
-                <Text style={styles.modalTitle}>Sleep & Recovery Session</Text>
+                <Text style={styles.modalTitle}>Sleep &amp; Recovery Session</Text>
                 <Text style={styles.modalSub}>Log hours and nightly restoration</Text>
               </View>
             </View>
-            <Pressable style={styles.modalCloseBtn} onPress={onClose}>
-              <X size={16} color="#0b1612" />
+            <Pressable style={styles.modalCloseBtn} onPress={onClose} hitSlop={8}>
+              <X size={16} color="#94a3b8" />
             </Pressable>
           </View>
 
-          {/* Quick Hours Selector */}
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
             <Text style={styles.modalSectionLabel}>DURATION SLEPT</Text>
             {sleepHoursLogged > 0 && (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Pressable
                   style={styles.sleepStepperBtn}
                   onPress={() => {
@@ -111,10 +118,10 @@ export const SleepModal = memo(function SleepModal({
                     setSleepHoursLogged((prev) => Math.max(1, Number((prev - 0.5).toFixed(1))));
                   }}
                 >
-                  <Minus size={12} color="#f59e0b" />
+                  <Minus size={12} color="#fbbf24" />
                 </Pressable>
-                <Text style={{ fontSize: 13, fontWeight: "800", color: "#f59e0b" }}>
-                  {sleepHoursLogged} hrs selected
+                <Text style={{ fontSize: 13, fontWeight: "800", color: "#fbbf24" }}>
+                  {sleepHoursLogged} hrs
                 </Text>
                 <Pressable
                   style={styles.sleepStepperBtn}
@@ -123,11 +130,12 @@ export const SleepModal = memo(function SleepModal({
                     setSleepHoursLogged((prev) => Math.min(16, Number((prev + 0.5).toFixed(1))));
                   }}
                 >
-                  <Plus size={12} color="#f59e0b" />
+                  <Plus size={12} color="#fbbf24" />
                 </Pressable>
               </View>
             )}
           </View>
+
           <View style={styles.hoursChipsRow}>
             {[4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 10.0].map((h) => {
               const isSelected = sleepHoursLogged === h;
@@ -148,8 +156,7 @@ export const SleepModal = memo(function SleepModal({
             })}
           </View>
 
-          {/* Sleep Quality Selector */}
-          <Text style={[styles.modalSectionLabel, { marginTop: 16 }]}>SLEEP QUALITY</Text>
+          <Text style={[styles.modalSectionLabel, { marginTop: 14, marginBottom: 8 }]}>SLEEP QUALITY</Text>
           <View style={styles.qualityGrid}>
             {[
               { id: "Restorative", desc: "Woke up fully charged" },
@@ -176,7 +183,6 @@ export const SleepModal = memo(function SleepModal({
             })}
           </View>
 
-          {/* Stage breakdown telemetry */}
           <View style={styles.telemetryCard}>
             <View style={styles.telemetryRow}>
               <Text style={styles.telemetryLabel}>Estimated Deep Sleep</Text>
@@ -192,9 +198,8 @@ export const SleepModal = memo(function SleepModal({
             </View>
           </View>
 
-          {/* Save Button */}
           <Pressable style={styles.modalPrimaryBtn} onPress={handleSaveSleepSession}>
-            <Check size={16} color="#ffffff" style={{ marginRight: 6 }} />
+            <Check size={16} color="#050b08" strokeWidth={2.8} />
             <Text style={styles.modalPrimaryBtnText}>Save Sleep Session</Text>
           </Pressable>
         </View>
@@ -206,10 +211,13 @@ export const SleepModal = memo(function SleepModal({
 const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.75)",
+    backgroundColor: "rgba(3, 9, 7, 0.84)",
     justifyContent: "flex-end",
+    alignItems: "center",
   },
   modalPanel: {
+    width: "100%",
+    maxWidth: 480,
     backgroundColor: THEME.colors.cardBgSolid,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
@@ -217,82 +225,101 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     borderColor: THEME.colors.cardBorder,
     paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: Platform.OS === "ios" ? 44 : 28,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === "ios" ? 38 : 26,
+    overflow: "hidden",
+  },
+  specularRim: {
+    position: "absolute",
+    top: 0,
+    left: 28,
+    right: 28,
+    height: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
+  },
+  grabberBar: {
+    alignSelf: "center",
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(148, 163, 184, 0.35)",
+    marginBottom: 14,
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 18,
+    marginBottom: 16,
   },
   modalIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(251, 191, 36, 0.25)",
     alignItems: "center",
     justifyContent: "center",
   },
   modalTitle: {
     fontSize: 16,
     fontWeight: "900",
-    color: THEME.colors.cardTextPrimary,
+    color: "#f8fafc",
   },
   modalSub: {
-    fontSize: 11,
-    color: THEME.colors.cardTextSecondary,
+    fontSize: 11.5,
+    color: "#94a3b8",
     marginTop: 2,
   },
   modalCloseBtn: {
     width: 32,
     height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(11, 22, 18, 0.08)",
+    borderRadius: 11,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(11, 22, 18, 0.12)",
+    borderColor: "rgba(255, 255, 255, 0.10)",
   },
   modalSectionLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "800",
-    color: THEME.colors.cardTextSecondary,
-    letterSpacing: 1,
-    marginBottom: 8,
+    color: "#94a3b8",
+    letterSpacing: 1.1,
   },
   hoursChipsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginBottom: 10,
+    marginBottom: 6,
   },
   hoursChip: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.10)",
     borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
   },
   hoursChipActive: {
-    backgroundColor: THEME.colors.accentTeal,
-    borderColor: THEME.colors.accentTeal,
+    backgroundColor: "rgba(16, 185, 129, 0.16)",
+    borderColor: "rgba(52, 211, 153, 0.45)",
   },
   hoursChipText: {
-    color: THEME.colors.cardTextPrimary,
-    fontSize: 13,
+    color: "#cbd5e1",
+    fontSize: 12.5,
     fontWeight: "700",
   },
   hoursChipTextActive: {
-    color: "#ffffff",
+    color: "#34d399",
+    fontWeight: "800",
   },
   sleepStepperBtn: {
     width: 24,
     height: 24,
     borderRadius: 8,
-    backgroundColor: "rgba(245, 158, 11, 0.15)",
+    backgroundColor: "rgba(245, 158, 11, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.35)",
+    borderColor: "rgba(251, 191, 36, 0.30)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -303,36 +330,36 @@ const styles = StyleSheet.create({
   },
   qualityCard: {
     width: "48%",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
-    borderRadius: 12,
-    padding: 10,
+    borderColor: "rgba(255, 255, 255, 0.09)",
+    borderRadius: 13,
+    padding: 11,
   },
   qualityCardActive: {
-    borderColor: "#b45309",
-    backgroundColor: "rgba(180, 83, 9, 0.08)",
+    borderColor: "rgba(251, 191, 36, 0.50)",
+    backgroundColor: "rgba(245, 158, 11, 0.12)",
   },
   qualityTitle: {
-    color: THEME.colors.cardTextPrimary,
+    color: "#f8fafc",
     fontSize: 13,
     fontWeight: "800",
   },
   qualityTitleActive: {
-    color: "#b45309",
+    color: "#fbbf24",
   },
   qualityDesc: {
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     fontSize: 10.5,
     marginTop: 2,
   },
   telemetryCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 12,
     marginVertical: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.07)",
     gap: 6,
   },
   telemetryRow: {
@@ -340,27 +367,27 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   telemetryLabel: {
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     fontSize: 12,
     fontWeight: "600",
   },
   telemetryVal: {
-    color: "#047857",
+    color: "#34d399",
     fontSize: 12,
     fontWeight: "800",
   },
   modalPrimaryBtn: {
     flexDirection: "row",
-    backgroundColor: THEME.colors.accentTeal,
-    paddingVertical: 14,
-    borderRadius: 16,
+    gap: 7,
+    backgroundColor: "#10b981",
+    height: 48,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 20,
   },
   modalPrimaryBtnText: {
-    color: "#ffffff",
-    fontSize: 15,
-    fontWeight: "800",
+    color: "#050b08",
+    fontSize: 14.5,
+    fontWeight: "900",
   },
 });

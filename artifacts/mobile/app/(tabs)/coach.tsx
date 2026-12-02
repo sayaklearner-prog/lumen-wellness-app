@@ -9,7 +9,6 @@ import {
   Pressable,
   Platform,
   KeyboardAvoidingView,
-  Alert,
   Modal,
   Linking,
 } from "react-native";
@@ -46,8 +45,11 @@ import {
   X,
   Key,
   CalendarDays,
+  Menu,
+  ExternalLink,
 } from "lucide-react-native";
 import { speakText, stopSpeaking, parseVoiceCommand } from "@/services/voice";
+import { showAlert, showToast } from "@/services/appFeedback";
 import { useSlideMenu } from "@/context/SlideMenuContext";
 import THEME from "@/constants/theme";
 import { registerBackHandler } from "@/services/backNavigation";
@@ -409,16 +411,16 @@ export default function CoachScreen() {
   const handleSaveGeminiKey = async () => {
     const cleanKey = geminiKeyInput.trim();
     if (!cleanKey) {
-      Alert.alert("Empty Key", "Please paste a valid Google Gemini API key from Google AI Studio.");
+      showToast("Empty Key", "Please paste a valid Google Gemini API key from Google AI Studio.", "warn");
       return;
     }
     await setGeminiApiKey(cleanKey);
-    Alert.alert("Gemini Key Activated", "Your Google Gemini API key has been securely saved and activated for AI Coach & Food Scanner.");
+    showToast("Gemini Key Activated", "Your Google Gemini API key is saved for AI Coach & Food Scanner.", "success");
     setShowGeminiModal(false);
   };
 
   const handleClearHistory = () => {
-    Alert.alert(
+    showAlert(
       "Clear Chat History",
       "Reset consultation history? (Your health data and memories remain intact in the database).",
       [
@@ -467,19 +469,28 @@ export default function CoachScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <View>
-            <View style={styles.logoRow}>
-              <Image
-                source={require("../../assets/icon-ui.png")}
-                style={{ width: 28, height: 28, borderRadius: 8, marginRight: 8 }}
-                resizeMode="cover"
-              />
-              <Text style={styles.logoText}>Lumen Coach</Text>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+            <Pressable
+              onPress={openLeftMenu}
+              style={styles.menuBtn}
+              accessibilityLabel="Open Navigation Menu"
+            >
+              <Menu size={18} color="#f8fafc" />
+            </Pressable>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={styles.logoRow}>
+                <Image
+                  source={require("../../assets/icon-ui.png")}
+                  style={{ width: 24, height: 24, borderRadius: 7 }}
+                  resizeMode="cover"
+                />
+                <Text style={styles.logoText} numberOfLines={1}>Lumen Coach</Text>
+              </View>
+              <Text style={styles.logoSub} numberOfLines={1}>
+                Ground-Truth Memory Engine & Context Model
+              </Text>
             </View>
-            <Text style={styles.logoSub} numberOfLines={1}>
-              Ground-Truth Memory Engine & Context Model
-            </Text>
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -498,13 +509,13 @@ export default function CoachScreen() {
               style={styles.clearBtn}
               accessibilityLabel="Reset Chat"
             >
-              <RefreshCw size={14} color="#64748b" />
+              <RefreshCw size={14} color="#94a3b8" />
             </Pressable>
 
-            <Pressable onPress={openLeftMenu} accessibilityLabel="Open Navigation Menu">
+            <Pressable onPress={openLeftMenu} accessibilityLabel="Profile Menu">
               <View style={styles.avatarCircleSmall}>
                 <Text style={styles.avatarInitialSmall}>
-                  {profile?.name ? profile.name[0].toUpperCase() : "S"}
+                  {profile?.name ? profile.name[0].toUpperCase() : "L"}
                 </Text>
               </View>
             </Pressable>
@@ -789,13 +800,13 @@ export default function CoachScreen() {
               >
                 <View style={{ flex: 1, paddingRight: 8 }}>
                   <Text style={{ color: "#38bdf8", fontSize: 12, fontWeight: "800" }}>
-                    Get Free Google Gemini Key ↗
+                    Get Free Google Gemini Key
                   </Text>
                   <Text style={{ color: THEME.colors.textOnDarkSecondary, fontSize: 10, marginTop: 2 }}>
                     Open Google AI Studio in browser • 100% free • Takes 30s
                   </Text>
                 </View>
-                <Sparkles size={16} color="#38bdf8" />
+                <ExternalLink size={16} color="#38bdf8" />
               </Pressable>
 
               <View>
@@ -816,9 +827,10 @@ export default function CoachScreen() {
 
               {/* Real-time Format Feedback */}
               {isValidGeminiApiKey(geminiKeyInput) && (
-                <View style={[styles.testResultBox, styles.testResultSuccess]}>
-                  <Text style={[styles.testResultText, { color: "#86efac" }]}>
-                    ✓ Valid Google Gemini API Key format (Google AI Studio)
+                <View style={[styles.testResultBox, styles.testResultSuccess, { flexDirection: "row", alignItems: "center", gap: 6 }]}>
+                  <Check size={13} color="#34d399" />
+                  <Text style={[styles.testResultText, { color: "#86efac", flex: 1 }]}>
+                    Valid Google Gemini API Key format (Google AI Studio)
                   </Text>
                 </View>
               )}
@@ -847,7 +859,7 @@ export default function CoachScreen() {
                 </Pressable>
               </View>
 
-              <View style={{ backgroundColor: "rgba(232, 241, 237, 0.05)", borderRadius: 10, padding: 10, gap: 4 }}>
+              <View style={{ backgroundColor: "rgba(6, 15, 12, 0.72)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.08)", borderRadius: 10, padding: 10, gap: 4 }}>
                 <Text style={{ color: THEME.colors.textOnDarkPrimary, fontSize: 10, fontWeight: "700" }}>Quick Setup Guide:</Text>
                 <Text style={{ color: THEME.colors.textOnDarkSecondary, fontSize: 9 }}>1. Tap "Get Free Google Gemini Key" above.</Text>
                 <Text style={{ color: THEME.colors.textOnDarkSecondary, fontSize: 9 }}>2. Sign in with Google and click "Create API key".</Text>
@@ -881,8 +893,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.15)",
-    backgroundColor: THEME.colors.bgGradientStart,
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(5, 11, 8, 0.96)",
+  },
+  menuBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.09)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   logoRow: {
     flexDirection: "row",
@@ -915,9 +937,9 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "rgba(232, 241, 237, 0.12)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -925,7 +947,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "rgba(232, 241, 237, 0.15)",
+    backgroundColor: "rgba(16, 185, 129, 0.14)",
     borderWidth: 1.5,
     borderColor: THEME.colors.accentGreen,
     alignItems: "center",
@@ -940,9 +962,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "rgba(232, 241, 237, 0.1)",
+    backgroundColor: "rgba(16, 185, 129, 0.09)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
+    borderColor: "rgba(16, 185, 129, 0.24)",
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -960,10 +982,10 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   contextRadarDrawer: {
-    backgroundColor: "rgba(19, 34, 29, 0.8)",
+    backgroundColor: "rgba(9, 20, 16, 0.94)",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     padding: 12,
     marginTop: 8,
   },
@@ -981,10 +1003,10 @@ const styles = StyleSheet.create({
   },
   radarMetricCard: {
     flex: 1,
-    backgroundColor: THEME.colors.cardBg,
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(255, 255, 255, 0.08)",
     padding: 8,
   },
   radarCardLabel: {
@@ -1101,9 +1123,9 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   userBubble: {
-    backgroundColor: THEME.colors.accentTeal,
+    backgroundColor: "rgba(16, 185, 129, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(52, 211, 153, 0.35)",
     borderBottomRightRadius: 4,
     flexShrink: 1,
   },
@@ -1111,6 +1133,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.cardBg,
     borderWidth: 1,
     borderColor: THEME.colors.cardBorder,
+    borderTopColor: "rgba(255, 255, 255, 0.14)",
     borderBottomLeftRadius: 4,
     paddingBottom: 26,
     paddingRight: 32,
@@ -1124,7 +1147,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   userBubbleText: {
-    color: "#ffffff",
+    color: "#f8fafc",
     fontWeight: "600",
   },
   coachBubbleText: {
@@ -1198,8 +1221,8 @@ const styles = StyleSheet.create({
   },
   inputBar: {
     borderTopWidth: 1,
-    borderTopColor: "rgba(200, 218, 210, 0.15)",
-    backgroundColor: "rgba(14, 25, 20, 0.98)",
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(5, 11, 8, 0.96)",
     paddingTop: 10,
     paddingHorizontal: 14,
   },
@@ -1211,12 +1234,12 @@ const styles = StyleSheet.create({
   textInput: {
     flex: 1,
     height: 44,
-    backgroundColor: "rgba(232, 241, 237, 0.12)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
     borderRadius: 22,
     paddingHorizontal: 16,
-    color: "#ffffff",
+    color: "#f8fafc",
     fontSize: 14,
   },
   iconBtn: {
@@ -1225,9 +1248,9 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(232, 241, 237, 0.12)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
   listeningMic: {
     backgroundColor: THEME.colors.accentGreen,
@@ -1267,18 +1290,19 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(11, 22, 19, 0.75)",
+    backgroundColor: "rgba(2, 6, 4, 0.8)",
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
   },
   geminiModalContent: {
-    backgroundColor: THEME.colors.drawerBg,
-    borderWidth: 1.5,
-    borderColor: "rgba(200, 218, 210, 0.3)",
+    backgroundColor: "#091410",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     borderRadius: 24,
     padding: 20,
     width: "100%",
+    maxWidth: 480,
     maxHeight: "85%",
   },
   geminiModalHeader: {
@@ -1286,7 +1310,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.15)",
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
     paddingBottom: 12,
   },
   geminiModalTitle: {
@@ -1306,9 +1330,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   keyInput: {
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    backgroundColor: "rgba(6, 15, 12, 0.78)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -1340,9 +1364,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    backgroundColor: "rgba(232, 241, 237, 0.12)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
     paddingVertical: 10,
     borderRadius: 12,
   },
@@ -1364,7 +1388,7 @@ const styles = StyleSheet.create({
   saveKeyBtnText: {
     fontSize: 11,
     fontWeight: "900",
-    color: "#ffffff",
+    color: "#050b08",
   },
   modelBadgeRow: {
     flexDirection: "row",
@@ -1372,12 +1396,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   modelChip: {
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.15)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   modelChipText: {
     fontSize: 9,

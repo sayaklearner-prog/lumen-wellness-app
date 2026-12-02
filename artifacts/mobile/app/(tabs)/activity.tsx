@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useRef } from "react";
 import { 
   View, Text, StyleSheet, ScrollView, Pressable, 
-  Platform, TextInput, ActivityIndicator, Alert, Modal, Switch 
+  Platform, TextInput, ActivityIndicator, Modal, Switch, KeyboardAvoidingView 
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { 
@@ -18,7 +18,9 @@ import {
   Bluetooth, RefreshCw, Moon, Heart, Radio, BatteryCharging, Check, Disc, ArrowUpRight
 } from "lucide-react-native";
 import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
-import { queueOfflineLog, getWorkouts, saveWorkout, deleteWorkout, WorkoutRecord } from "@/services/db";
+import { queueOfflineLog, getWorkouts, saveWorkout, deleteWorkout, WorkoutRecord, formatDateKey } from "@/services/db";
+import { showToast } from "@/services/appFeedback";
+import { registerBackHandler } from "@/services/backNavigation";
 import { useSlideMenu } from "@/context/SlideMenuContext";
 import { useFitnessWatch } from "@/hooks/useFitnessWatch";
 import { useWearableSync } from "@/hooks/useWearableSync";
@@ -104,6 +106,22 @@ const WORKOUT_SECTIONS: { title: string; category: "cardio" | "strength" | "hiit
     ]
   }
 ];
+
+// Helper to render crisp category Lucide icons instead of raw emojis
+function renderWorkoutCategoryIcon(category: WorkoutPreset["category"], size = 18, color?: string) {
+  switch (category) {
+    case "cardio":
+      return <Activity size={size} color={color || "#38bdf8"} />;
+    case "strength":
+      return <Dumbbell size={size} color={color || "#10b981"} />;
+    case "hiit":
+      return <Flame size={size} color={color || "#f59e0b"} />;
+    case "recovery":
+      return <Sparkles size={size} color={color || "#a78bfa"} />;
+    case "sports":
+      return <Trophy size={size} color={color || "#fbbf24"} />;
+  }
+}
 
 export default function ActivityScreen() {
   const qc = useQueryClient();
@@ -232,13 +250,13 @@ export default function ActivityScreen() {
         isRequesting: false,
       }));
       if (res.granted) {
-        Alert.alert("24/7 Tracking Active", "Background Step Tracking is now enabled. Your steps will continue counting when Lumen is closed or the screen is turned off.");
+        showToast("24/7 Tracking Active", "Background Step Tracking enabled for continuous counting.", "success");
       } else {
-        Alert.alert("Permission Required", "Activity Recognition permission was not granted. Please enable Physical Activity in Android Settings > Apps > Lumen > Permissions.");
+        showToast("Permission Required", "Enable Physical Activity in Android Settings > Apps > Lumen.", "warn");
       }
     } catch (e: any) {
       setBgTrackingInfo(prev => ({ ...prev, isRequesting: false }));
-      Alert.alert("Error", e?.message || "Failed to request permission.");
+      showToast("Permission Error", e?.message || "Failed to request permission.", "error");
     }
   };
 
@@ -286,6 +304,14 @@ export default function ActivityScreen() {
       (w) => w.id !== "w-001" && !(w.durationMinutes <= 1 && w.caloriesBurned <= 12)
     );
   }, [workouts, localWorkouts]);
+
+  const todaysWorkouts = useMemo(() => {
+    const todayKey = formatDateKey(new Date());
+    return combinedWorkouts.filter((w) => {
+      if (!w.loggedAt) return true;
+      return formatDateKey(new Date(w.loggedAt)) === todayKey;
+    });
+  }, [combinedWorkouts]);
 
   // Physiological real-time calorie detection for manual form
   const userWeightKg = 72;
@@ -411,6 +437,21 @@ export default function ActivityScreen() {
     setShowLogModal(true);
   };
 
+  useEffect(() => {
+    if (!showLogModal && !completedWorkoutSummary) return;
+    return registerBackHandler("activity-modals", 90, () => {
+      if (completedWorkoutSummary) {
+        setCompletedWorkoutSummary(null);
+        return true;
+      }
+      if (showLogModal) {
+        setShowLogModal(false);
+        return true;
+      }
+      return false;
+    });
+  }, [showLogModal, completedWorkoutSummary]);
+
   const handleLogManualWorkout = async () => {
     if (!selectedWorkout) return;
 
@@ -446,11 +487,11 @@ export default function ActivityScreen() {
       qc.invalidateQueries({ queryKey: getGetWorkoutInsightsQueryKey() });
       qc.invalidateQueries({ queryKey: getGetTodayDashboardQueryKey() });
       setShowLogModal(false);
-      Alert.alert("Workout Saved! 🔥", `Logged ${selectedWorkout.name} (${detectedManualCalories} kcal burned).`);
+      showToast("Workout Saved", `Logged ${selectedWorkout.name} (${detectedManualCalories} kcal burned).`, "success");
     } catch {
       await queueOfflineLog("workout", "/api/workouts", newWorkoutRecord);
       setShowLogModal(false);
-      Alert.alert("Saved to Database", `Workout saved to on-device database: ${selectedWorkout.name} (${detectedManualCalories} kcal).`);
+      showToast("Saved Locally", `${selectedWorkout.name} (${detectedManualCalories} kcal) queued to sync.`, "info");
     }
   };
 
@@ -521,7 +562,7 @@ export default function ActivityScreen() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <View style={[styles.sensorBlinkDot, watchMetrics.isActive && { backgroundColor: "#10b981" }]} />
               <Text style={styles.headerSub} numberOfLines={1}>
-                {watchMetrics.isActive ? "⚡ SENSORS ENGAGED • 50Hz ACTIVE" : "BIOMETRIC MOTION ENGINE"}
+                {watchMetrics.isActive ? "SENSORS ENGAGED • 50Hz ACTIVE" : "BIOMETRIC MOTION ENGINE"}
               </Text>
             </View>
             <Text style={styles.headerTitle} numberOfLines={1}>Activity & Motion</Text>
@@ -990,8 +1031,8 @@ export default function ActivityScreen() {
                     <Text style={styles.sourceControlTitle}>Step & Calorie Source Priority</Text>
                     <Text style={[styles.sourceControlStatus, isWearableActive && { color: "#38bdf8" }]}>
                       {isWearableActive
-                        ? `⌚ Active: Wearable (${connectedDevice?.name || "Connected Device"})`
-                        : "📱 Active: Phone Accelerometer (Always ON)"}
+                        ? `Active: Wearable (${connectedDevice?.name || "Connected Device"})`
+                        : "Active: Phone Accelerometer (Always ON)"}
                     </Text>
                   </View>
                 </View>
@@ -1037,7 +1078,7 @@ export default function ActivityScreen() {
               <View style={styles.treadmillHeader}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
                   <View style={styles.treadmillIconBox}>
-                    <Text style={{ fontSize: 24 }}>🏃‍♂️</Text>
+                    <Activity size={22} color="#34d399" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.treadmillTitle}>Treadmill Workout Session</Text>
@@ -1489,29 +1530,33 @@ export default function ActivityScreen() {
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryPillsScroll}>
               {[
-                { id: "all", label: "All Categories" },
-                { id: "cardio", label: "🏃 Cardio & Run" },
-                { id: "strength", label: "🏋️ Strength & Muscle" },
-                { id: "hiit", label: "⚡ High-Intensity HIIT" },
-                { id: "recovery", label: "🧘 Mind-Body & Yoga" },
-                { id: "sports", label: "🏊 Sports & Games" },
-              ].map(tab => (
-                <Pressable
-                  key={tab.id}
-                  style={[
-                    styles.categoryPill,
-                    activeCategoryTab === tab.id && styles.categoryPillActive
-                  ]}
-                  onPress={() => setActiveCategoryTab(tab.id as any)}
-                >
-                  <Text style={[
-                    styles.categoryPillText,
-                    activeCategoryTab === tab.id && styles.categoryPillTextActive
-                  ]}>
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              ))}
+                { id: "all", label: "All Categories", category: null },
+                { id: "cardio", label: "Cardio & Run", category: "cardio" as const },
+                { id: "strength", label: "Strength & Muscle", category: "strength" as const },
+                { id: "hiit", label: "High-Intensity HIIT", category: "hiit" as const },
+                { id: "recovery", label: "Mind-Body & Yoga", category: "recovery" as const },
+                { id: "sports", label: "Sports & Games", category: "sports" as const },
+              ].map(tab => {
+                const isActive = activeCategoryTab === tab.id;
+                return (
+                  <Pressable
+                    key={tab.id}
+                    style={[
+                      styles.categoryPill,
+                      isActive && styles.categoryPillActive
+                    ]}
+                    onPress={() => setActiveCategoryTab(tab.id as any)}
+                  >
+                    {tab.category && renderWorkoutCategoryIcon(tab.category, 13, isActive ? "#050b08" : undefined)}
+                    <Text style={[
+                      styles.categoryPillText,
+                      isActive && styles.categoryPillTextActive
+                    ]}>
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </ScrollView>
 
             {/* Distinct Workout Preset Sections */}
@@ -1531,7 +1576,9 @@ export default function ActivityScreen() {
                         onPress={() => handleOpenPreset(item)}
                       >
                         <View style={styles.presetTileTop}>
-                          <Text style={styles.presetTileIcon}>{item.icon}</Text>
+                          <View style={styles.presetIconBadge}>
+                            {renderWorkoutCategoryIcon(item.category, 17)}
+                          </View>
                           <View style={styles.metPill}>
                             <Text style={styles.metPillText}>{item.met} MET</Text>
                           </View>
@@ -1678,50 +1725,54 @@ export default function ActivityScreen() {
         )}
 
         {/* ========================================================================= */}
-        {/* WORKOUT HISTORY TIMELINE (ALWAYS VISIBLE AT BOTTOM)                      */}
+        {/* WORKOUT HISTORY TIMELINE (VISIBLE ON WATCH & CATALOG TABS)               */}
         {/* ========================================================================= */}
-        <View style={styles.historyHeader}>
-          <Text style={styles.historyTitle}>Today's Completed Workouts</Text>
-          <Text style={styles.historyCount}>{combinedWorkouts.length} logged</Text>
-        </View>
-
-        <View style={styles.workoutsList}>
-          {combinedWorkouts.length > 0 ? (
-            combinedWorkouts.map((w: any, idx: number) => (
-              <View key={idx} style={styles.workoutRow}>
-                <View style={styles.workoutLeft}>
-                  <View style={styles.activityIcon}>
-                    <Activity size={18} color="#10b981" />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.activityName} numberOfLines={1}>{w.type}</Text>
-                    <Text style={styles.activityTime} numberOfLines={1}>
-                      {w.durationMinutes} min • <Text style={{ color: "#10b981", fontWeight: "bold" }}>{w.caloriesBurned} kcal</Text>
-                      {w.distanceKm ? ` • ${w.distanceKm} km` : ""}
-                      {w.steps ? ` • ${w.steps.toLocaleString()} steps` : ""}
-                    </Text>
-                    {w.notes && (
-                      <Text style={styles.workoutNotesText} numberOfLines={2}>{w.notes}</Text>
-                    )}
-                  </View>
-                </View>
-                <View style={styles.workoutRight}>
-                  <Pressable onPress={() => handleDeleteWorkout(w.id)} style={{ padding: 6 }}>
-                    <Trash2 size={16} color="#64748b" />
-                  </Pressable>
-                </View>
-              </View>
-            ))
-          ) : (
-            <View style={styles.emptyCard}>
-              <CheckCircle2 size={36} color="#475569" style={{ marginBottom: 10 }} />
-              <Text style={styles.emptyTitle}>No workouts recorded yet today</Text>
-              <Text style={styles.emptyText}>
-                Start a session with the Fitness Watch tracker or select any workout from the catalog to record your movement.
-              </Text>
+        {(activeMainTab === "watch" || activeMainTab === "catalog" || todaysWorkouts.length > 0) && (
+          <>
+            <View style={styles.historyHeader}>
+              <Text style={styles.historyTitle}>Today's Completed Workouts</Text>
+              <Text style={styles.historyCount}>{todaysWorkouts.length} logged</Text>
             </View>
-          )}
-        </View>
+
+            <View style={styles.workoutsList}>
+              {todaysWorkouts.length > 0 ? (
+                todaysWorkouts.map((w: any, idx: number) => (
+                  <View key={idx} style={styles.workoutRow}>
+                    <View style={styles.workoutLeft}>
+                      <View style={styles.activityIcon}>
+                        <Activity size={18} color="#10b981" />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.activityName} numberOfLines={1}>{w.type}</Text>
+                        <Text style={styles.activityTime} numberOfLines={1}>
+                          {w.durationMinutes} min • <Text style={{ color: "#10b981", fontWeight: "bold" }}>{w.caloriesBurned} kcal</Text>
+                          {w.distanceKm ? ` • ${w.distanceKm} km` : ""}
+                          {w.steps ? ` • ${w.steps.toLocaleString()} steps` : ""}
+                        </Text>
+                        {w.notes && (
+                          <Text style={styles.workoutNotesText} numberOfLines={2}>{w.notes}</Text>
+                        )}
+                      </View>
+                    </View>
+                    <View style={styles.workoutRight}>
+                      <Pressable onPress={() => handleDeleteWorkout(w.id)} style={{ padding: 6 }}>
+                        <Trash2 size={16} color="#94a3b8" />
+                      </Pressable>
+                    </View>
+                  </View>
+                ))
+              ) : (
+                <View style={styles.emptyCard}>
+                  <CheckCircle2 size={36} color="#475569" style={{ marginBottom: 10 }} />
+                  <Text style={styles.emptyTitle}>No workouts recorded yet today</Text>
+                  <Text style={styles.emptyText}>
+                    Start a session with the Fitness Watch tracker or select any workout from the catalog to record your movement.
+                  </Text>
+                </View>
+              )}
+            </View>
+          </>
+        )}
         </FadeGlideView>
       </ScrollView>
 
@@ -1734,7 +1785,7 @@ export default function ActivityScreen() {
             <View style={styles.summaryModalCard}>
               <View style={styles.celebrateHeader}>
                 <Trophy size={40} color="#10b981" />
-                <Text style={styles.celebrateTitle}>Workout Complete! 🔥</Text>
+                <Text style={styles.celebrateTitle}>Workout Complete</Text>
                 <Text style={styles.celebrateSub}>
                   {WORKOUT_MODE_INFO[completedWorkoutSummary.mode].name} recorded and saved to database.
                 </Text>
@@ -1787,126 +1838,141 @@ export default function ActivityScreen() {
       {/* ========================================================================= */}
       {/* MANUAL WORKOUT LOGGING MODAL                                              */}
       {/* ========================================================================= */}
-      {showLogModal && (
+      <Modal
+        visible={showLogModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowLogModal(false)}
+      >
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <Text style={{ fontSize: 24 }}>{selectedWorkout.icon}</Text>
-                <View>
-                  <Text style={styles.modalTitle}>{selectedWorkout.name}</Text>
-                  <Text style={styles.modalSub}>{selectedWorkout.met} MET • Auto-Calorie Detector</Text>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowLogModal(false)} />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            style={{ width: "100%", maxWidth: 420 }}
+          >
+            <View style={[styles.modalCard, { maxHeight: "88%" }]}>
+              <View style={styles.modalHeader}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+                  <View style={styles.presetIconBadge}>
+                    {renderWorkoutCategoryIcon(selectedWorkout.category, 20)}
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.modalTitle} numberOfLines={1}>{selectedWorkout.name}</Text>
+                    <Text style={styles.modalSub}>{selectedWorkout.met} MET • Auto-Calorie Detector</Text>
+                  </View>
                 </View>
+                <Pressable onPress={() => setShowLogModal(false)} style={{ padding: 4 }}>
+                  <X size={20} color="#94a3b8" />
+                </Pressable>
               </View>
-              <Pressable onPress={() => setShowLogModal(false)}>
-                <X size={20} color="#64748b" />
-              </Pressable>
-            </View>
 
-            {/* Dynamic Auto-Detected Calorie Card */}
-            <View style={styles.liveDetectedCalorieBox}>
-              <View>
-                <Text style={styles.liveCalTitle}>Calculated Calorie Burn:</Text>
-                <Text style={styles.liveCalSub}>Adjusts in real-time based on duration & intensity</Text>
-              </View>
-              <View style={styles.liveCalValBadge}>
-                <Flame size={18} color="#050b08" />
-                <Text style={styles.liveCalVal}>{detectedManualCalories} kcal</Text>
-              </View>
-            </View>
+              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
+                {/* Dynamic Auto-Detected Calorie Card */}
+                <View style={styles.liveDetectedCalorieBox}>
+                  <View>
+                    <Text style={styles.liveCalTitle}>Calculated Calorie Burn:</Text>
+                    <Text style={styles.liveCalSub}>Adjusts in real-time based on duration & intensity</Text>
+                  </View>
+                  <View style={styles.liveCalValBadge}>
+                    <Flame size={18} color="#050b08" />
+                    <Text style={styles.liveCalVal}>{detectedManualCalories} kcal</Text>
+                  </View>
+                </View>
 
-            {/* Duration Selector */}
-            <View style={styles.formGroup}>
-              <Text style={styles.inputLabel}>Duration (Minutes)</Text>
-              <View style={styles.quickDurationRow}>
-                {["15", "20", "30", "45", "60", "90"].map(m => (
-                  <Pressable
-                    key={m}
-                    style={[styles.quickDurBtn, duration === m && styles.quickDurBtnActive]}
-                    onPress={() => setDuration(m)}
-                  >
-                    <Text style={[styles.quickDurText, duration === m && styles.quickDurTextActive]}>{m}m</Text>
+                {/* Duration Selector */}
+                <View style={styles.formGroup}>
+                  <Text style={styles.inputLabel}>Duration (Minutes)</Text>
+                  <View style={styles.quickDurationRow}>
+                    {["15", "20", "30", "45", "60", "90"].map(m => (
+                      <Pressable
+                        key={m}
+                        style={[styles.quickDurBtn, duration === m && styles.quickDurBtnActive]}
+                        onPress={() => setDuration(m)}
+                      >
+                        <Text style={[styles.quickDurText, duration === m && styles.quickDurTextActive]}>{m}m</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <TextInput
+                    style={styles.textInput}
+                    keyboardType="numeric"
+                    value={duration}
+                    onChangeText={setDuration}
+                    placeholder="Custom minutes"
+                    placeholderTextColor="#64748b"
+                  />
+                </View>
+
+                {/* Intensity Level Selector */}
+                <View style={styles.formGroup}>
+                  <Text style={styles.inputLabel}>Training Intensity Level</Text>
+                  <View style={styles.intensityRow}>
+                    {[
+                      { id: "light", label: "Light (Zone 1-2)" },
+                      { id: "moderate", label: "Moderate (Zone 3)" },
+                      { id: "vigorous", label: "Vigorous (Zone 4)" },
+                      { id: "peak", label: "Peak (Zone 5)" },
+                    ].map(lvl => (
+                      <Pressable
+                        key={lvl.id}
+                        style={[styles.intensityBtn, intensity === lvl.id && styles.intensityBtnActive]}
+                        onPress={() => setIntensity(lvl.id as any)}
+                      >
+                        <Text style={[styles.intensityBtnText, intensity === lvl.id && styles.intensityBtnTextActive]}>
+                          {lvl.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+
+                {/* Distance */}
+                <View style={styles.formGroup}>
+                  <Text style={styles.inputLabel}>Distance (km, optional)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    keyboardType="numeric"
+                    value={distance}
+                    onChangeText={setDistance}
+                    placeholder="e.g. 5.2"
+                    placeholderTextColor="#64748b"
+                  />
+                </View>
+
+                {/* Notes */}
+                <View style={styles.formGroup}>
+                  <Text style={styles.inputLabel}>Workout Notes (Optional)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={notes}
+                    onChangeText={setNotes}
+                    placeholder="e.g. Completed strong sets, good pacing"
+                    placeholderTextColor="#64748b"
+                  />
+                </View>
+
+                {/* Commit Action Buttons */}
+                <View style={styles.modalActionRow}>
+                  <Pressable style={styles.modalCancelBtn} onPress={() => setShowLogModal(false)}>
+                    <Text style={styles.modalCancelText}>Cancel</Text>
                   </Pressable>
-                ))}
-              </View>
-              <TextInput
-                style={styles.textInput}
-                keyboardType="numeric"
-                value={duration}
-                onChangeText={setDuration}
-                placeholder="Custom minutes"
-                placeholderTextColor="#475569"
-              />
-            </View>
 
-            {/* Intensity Level Selector */}
-            <View style={styles.formGroup}>
-              <Text style={styles.inputLabel}>Training Intensity Level</Text>
-              <View style={styles.intensityRow}>
-                {[
-                  { id: "light", label: "Light (Zone 1-2)" },
-                  { id: "moderate", label: "Moderate (Zone 3)" },
-                  { id: "vigorous", label: "Vigorous (Zone 4)" },
-                  { id: "peak", label: "Peak (Zone 5)" },
-                ].map(lvl => (
-                  <Pressable
-                    key={lvl.id}
-                    style={[styles.intensityBtn, intensity === lvl.id && styles.intensityBtnActive]}
-                    onPress={() => setIntensity(lvl.id as any)}
+                  <Pressable 
+                    style={[styles.modalSaveBtn, createWorkoutMutation.isPending && { opacity: 0.6 }]} 
+                    onPress={handleLogManualWorkout}
+                    disabled={createWorkoutMutation.isPending}
                   >
-                    <Text style={[styles.intensityBtnText, intensity === lvl.id && styles.intensityBtnTextActive]}>
-                      {lvl.label}
+                    <CheckCircle2 size={16} color="#050b08" style={{ marginRight: 6 }} />
+                    <Text style={styles.modalSaveText}>
+                      {createWorkoutMutation.isPending ? "Logging..." : `Log Workout (${detectedManualCalories} kcal)`}
                     </Text>
                   </Pressable>
-                ))}
-              </View>
+                </View>
+              </ScrollView>
             </View>
-
-            {/* Distance */}
-            <View style={styles.formGroup}>
-              <Text style={styles.inputLabel}>Distance (km, optional)</Text>
-              <TextInput
-                style={styles.textInput}
-                keyboardType="numeric"
-                value={distance}
-                onChangeText={setDistance}
-                placeholder="e.g. 5.2"
-                placeholderTextColor="#475569"
-              />
-            </View>
-
-            {/* Notes */}
-            <View style={styles.formGroup}>
-              <Text style={styles.inputLabel}>Workout Notes (Optional)</Text>
-              <TextInput
-                style={styles.textInput}
-                value={notes}
-                onChangeText={setNotes}
-                placeholder="e.g. Completed strong sets, good pacing"
-                placeholderTextColor="#475569"
-              />
-            </View>
-
-            {/* Commit Action Buttons */}
-            <View style={styles.modalActionRow}>
-              <Pressable style={styles.modalCancelBtn} onPress={() => setShowLogModal(false)}>
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-
-              <Pressable 
-                style={[styles.modalSaveBtn, createWorkoutMutation.isPending && { opacity: 0.6 }]} 
-                onPress={handleLogManualWorkout}
-                disabled={createWorkoutMutation.isPending}
-              >
-                <CheckCircle2 size={16} color="#050b08" style={{ marginRight: 6 }} />
-                <Text style={styles.modalSaveText}>
-                  {createWorkoutMutation.isPending ? "Logging..." : `Log Workout (${detectedManualCalories} kcal)`}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
+          </KeyboardAvoidingView>
         </View>
-      )}
+      </Modal>
     </View>
   );
 }
@@ -1988,12 +2054,12 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   tabItemActive: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#10b981",
     borderRadius: 16,
     shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.22,
-    shadowRadius: 6,
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
     elevation: 3,
   },
   tabText: {
@@ -2003,7 +2069,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.15,
   },
   tabTextActive: {
-    color: "#091611",
+    color: "#050b08",
     fontWeight: "900",
   },
   scrollContent: {
@@ -2452,12 +2518,12 @@ const styles = StyleSheet.create({
   },
   modeTile: {
     width: "48%",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 12,
     gap: 6,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   modeTileActive: {
     backgroundColor: "rgba(16, 185, 129, 0.08)",
@@ -2583,13 +2649,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 18,
-    backgroundColor: "rgba(232, 241, 237, 0.12)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   categoryPillActive: {
-    backgroundColor: "#ffffff",
-    borderColor: "#ffffff",
+    backgroundColor: "#10b981",
+    borderColor: "#10b981",
   },
   categoryPillText: {
     color: THEME.colors.textOnDarkSecondary,
@@ -2597,7 +2663,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   categoryPillTextActive: {
-    color: "#0e1c18",
+    color: "#050b08",
     fontWeight: "900",
   },
   categorySectionCard: {
@@ -2630,17 +2696,27 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   presetTile: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     padding: 12,
     gap: 6,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   presetTileTop: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+  },
+  presetIconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   presetTileIcon: {
     fontSize: 20,
@@ -2746,7 +2822,7 @@ const styles = StyleSheet.create({
   },
   targetProgressBar: {
     height: 8,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 4,
     overflow: "hidden",
     marginTop: 6,
@@ -2762,7 +2838,7 @@ const styles = StyleSheet.create({
   },
   burnBreakdownBox: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     padding: 10,
     borderRadius: 12,
     gap: 2,
@@ -2832,7 +2908,7 @@ const styles = StyleSheet.create({
   gaugeExplanationBox: {
     flexDirection: "row",
     gap: 8,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     padding: 10,
     borderRadius: 12,
   },
@@ -2896,11 +2972,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     padding: 14,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   workoutLeft: {
     flexDirection: "row",
@@ -3086,11 +3162,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     padding: 12,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   liveCalTitle: {
     color: THEME.colors.cardTextPrimary,
@@ -3181,9 +3257,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   textInput: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -3386,11 +3462,11 @@ const styles = StyleSheet.create({
   },
   vitalPill: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     padding: 10,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     alignItems: "center",
   },
   vitalPillLabel: {
@@ -3458,8 +3534,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   devicePairCardActive: {
-    borderColor: "rgba(16, 185, 129, 0.4)",
-    backgroundColor: "#111f18",
+    borderColor: "rgba(52, 211, 153, 0.45)",
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
   },
   deviceAvatar: {
     width: 40,

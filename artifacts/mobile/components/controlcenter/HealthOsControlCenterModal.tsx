@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -8,40 +8,35 @@ import {
   ScrollView,
   Platform,
   TextInput,
-  Alert,
   ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import {
   Activity,
-  Sparkles,
   ShieldCheck,
   ShieldAlert,
   RefreshCw,
   X,
   HeartPulse,
-  Droplets,
+  Droplet,
   Check,
   ChevronRight,
   Sliders,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
   Battery,
   Zap,
-  PhoneCall,
-  ExternalLink,
   Smartphone,
   Watch,
   AlertCircle,
 } from "lucide-react-native";
 import { registerBackHandler } from "@/services/backNavigation";
-import { syncHealthData, getLastSyncStatus, HealthSyncStatus } from "@/services/health";
+import { syncHealthData } from "@/services/health";
 import { wearableSyncService, WearableDevice } from "@/services/wearableSyncService";
 import { getStoredClinicalProfile, ClinicalProfile, DEFAULT_CLINICAL_PROFILE } from "@/services/clinicalProfile";
 import { storage } from "@/services/storage";
-import THEME from "@/constants/theme";
+import { showToast } from "@/services/appFeedback";
 
 interface HealthOsControlCenterModalProps {
   visible: boolean;
@@ -57,7 +52,6 @@ export function HealthOsControlCenterModal({
   // Clinical Profile & Telemetry States
   const [clinicalProfile, setClinicalProfile] = useState<ClinicalProfile>(DEFAULT_CLINICAL_PROFILE);
   const [connectedWearable, setConnectedWearable] = useState<WearableDevice | null>(null);
-  const [syncStatus, setSyncStatus] = useState<HealthSyncStatus | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
@@ -101,7 +95,6 @@ export function HealthOsControlCenterModal({
       // Honest wearable connection lookup
       const dev = wearableSyncService.getConnectedDevice();
       setConnectedWearable(dev);
-      getLastSyncStatus().then((st) => setSyncStatus(st));
 
       const unsubDev = wearableSyncService.subscribeDevice((newDev) => {
         setConnectedWearable(newDev);
@@ -120,8 +113,6 @@ export function HealthOsControlCenterModal({
     setSyncFeedback(null);
     try {
       await syncHealthData();
-      const updatedStatus = await getLastSyncStatus();
-      setSyncStatus(updatedStatus);
       const isConnected = !!(connectedWearable && connectedWearable.isConnected);
       setSyncFeedback(
         isConnected
@@ -142,7 +133,7 @@ export function HealthOsControlCenterModal({
     triggerHaptic(Haptics.ImpactFeedbackStyle.Heavy);
     const val = Number(glucoseInput);
     if (!val || val <= 0) {
-      Alert.alert("Invalid Value", "Please enter a valid blood glucose reading (mg/dL).");
+      showToast("Invalid Value", "Please enter a valid blood glucose reading (mg/dL).", "warn");
       return;
     }
 
@@ -157,11 +148,11 @@ export function HealthOsControlCenterModal({
       list.unshift(reading);
       await storage.setItem("lumen_blood_glucose_log", JSON.stringify(list.slice(0, 50)));
 
-      setVitalsSavedToast(`Blood Glucose: ${val} mg/dL logged ✓`);
+      setVitalsSavedToast(`Blood Glucose: ${val} mg/dL logged`);
       setActiveRapidLog(null);
       setTimeout(() => setVitalsSavedToast(null), 3000);
     } catch {
-      Alert.alert("Error", "Could not save blood glucose reading.");
+      showToast("Error", "Could not save blood glucose reading.", "error");
     }
   };
 
@@ -171,7 +162,7 @@ export function HealthOsControlCenterModal({
     const sys = Number(bpSystolic);
     const dia = Number(bpDiastolic);
     if (!sys || !dia || sys <= 0 || dia <= 0) {
-      Alert.alert("Invalid Value", "Please enter valid systolic and diastolic blood pressure values.");
+      showToast("Invalid Value", "Please enter valid systolic and diastolic values.", "warn");
       return;
     }
 
@@ -186,11 +177,11 @@ export function HealthOsControlCenterModal({
       list.unshift(reading);
       await storage.setItem("lumen_blood_pressure_log", JSON.stringify(list.slice(0, 50)));
 
-      setVitalsSavedToast(`Blood Pressure: ${sys}/${dia} mmHg logged ✓`);
+      setVitalsSavedToast(`Blood Pressure: ${sys}/${dia} mmHg logged`);
       setActiveRapidLog(null);
       setTimeout(() => setVitalsSavedToast(null), 3000);
     } catch {
-      Alert.alert("Error", "Could not save blood pressure reading.");
+      showToast("Error", "Could not save blood pressure reading.", "error");
     }
   };
 
@@ -368,8 +359,12 @@ export function HealthOsControlCenterModal({
                   <ShieldCheck size={16} color="#10b981" />
                   <Text style={styles.cardTitle}>Clinical Protocol Shields</Text>
                 </View>
-                <Pressable onPress={() => handleNavigateScreen("/(tabs)/profile")}>
-                  <Text style={styles.linkText}>Manage →</Text>
+                <Pressable
+                  style={{ flexDirection: "row", alignItems: "center", gap: 3 }}
+                  onPress={() => handleNavigateScreen("/(tabs)/profile")}
+                >
+                  <Text style={styles.linkText}>Manage</Text>
+                  <ChevronRight size={13} color="#34d399" />
                 </Pressable>
               </View>
 
@@ -379,43 +374,45 @@ export function HealthOsControlCenterModal({
                     <View key={c} style={styles.protocolBadge}>
                       <Text style={styles.protocolBadgeText}>
                         {c === "diabetes"
-                          ? `🩸 Diabetes (${clinicalProfile.diabetes?.type || "Type 2"})`
+                          ? `Diabetes (${clinicalProfile.diabetes?.type || "Type 2"})`
                           : c === "pregnancy"
-                          ? `🤰 Pregnancy (${clinicalProfile.pregnancy?.stage?.replace("_", " ") || "Trimester 2"})`
+                          ? `Maternity (${clinicalProfile.pregnancy?.stage?.replace("_", " ") || "Trimester 2"})`
                           : c === "hypertension"
-                          ? "🫀 Hypertension Care"
+                          ? "Hypertension Care"
                           : c === "heart_health"
-                          ? "❤️ Cardiovascular Guard"
+                          ? "Cardiovascular Guard"
                           : c === "weight_loss"
-                          ? "⚖️ Metabolic Deficit"
-                          : "🌱 Standard Longevity"}
+                          ? "Metabolic Deficit"
+                          : "Standard Longevity"}
                       </Text>
                     </View>
                   ))
                 ) : (
                   <View style={styles.protocolBadge}>
-                    <Text style={styles.protocolBadgeText}>🌱 Standard Vitality Protocol</Text>
+                    <Text style={styles.protocolBadgeText}>Standard Vitality Protocol</Text>
                   </View>
                 )}
               </View>
 
               <View style={styles.shieldsList}>
+                {clinicalProfile.conditions?.includes("diabetes") && (
+                  <View style={styles.shieldItem}>
+                    <Text style={styles.shieldBullet}>•</Text>
+                    <Text style={styles.shieldText}>
+                      <Text style={{ fontWeight: "700", color: "#f8fafc" }}>Hypoglycemia Shield:</Text>{" Armed (<70 mg/dL automatic safety alert)"}
+                    </Text>
+                  </View>
+                )}
                 <View style={styles.shieldItem}>
                   <Text style={styles.shieldBullet}>•</Text>
                   <Text style={styles.shieldText}>
-                    <Text style={{ fontWeight: "700", color: "#e2ece7" }}>Hypoglycemia Shield:</Text>{" Armed (<70 mg/dL automatic safety alert)"}
+                    <Text style={{ fontWeight: "700", color: "#f8fafc" }}>Cardiovascular Zone 2:</Text> Pacing calibrated for metabolic recovery
                   </Text>
                 </View>
                 <View style={styles.shieldItem}>
                   <Text style={styles.shieldBullet}>•</Text>
                   <Text style={styles.shieldText}>
-                    <Text style={{ fontWeight: "700", color: "#e2ece7" }}>Cardiovascular Zone 2:</Text> Pacing optimal for glycemic uptake
-                  </Text>
-                </View>
-                <View style={styles.shieldItem}>
-                  <Text style={styles.shieldBullet}>•</Text>
-                  <Text style={styles.shieldText}>
-                    <Text style={{ fontWeight: "700", color: "#e2ece7" }}>Postprandial Walk:</Text> Dynamic pacing recommendation active
+                    <Text style={{ fontWeight: "700", color: "#f8fafc" }}>Postprandial Walk:</Text> Dynamic pacing recommendation active
                   </Text>
                 </View>
               </View>
@@ -444,7 +441,7 @@ export function HealthOsControlCenterModal({
                     setActiveRapidLog(activeRapidLog === "glucose" ? null : "glucose");
                   }}
                 >
-                  <Text style={styles.vitalsQuickEmoji}>🩸</Text>
+                  <Droplet size={15} color="#38bdf8" />
                   <Text style={styles.vitalsQuickText}>Blood Glucose</Text>
                 </Pressable>
 
@@ -458,7 +455,7 @@ export function HealthOsControlCenterModal({
                     setActiveRapidLog(activeRapidLog === "bp" ? null : "bp");
                   }}
                 >
-                  <Text style={styles.vitalsQuickEmoji}>🫀</Text>
+                  <HeartPulse size={15} color="#f43f5e" />
                   <Text style={styles.vitalsQuickText}>Blood Pressure</Text>
                 </Pressable>
               </View>

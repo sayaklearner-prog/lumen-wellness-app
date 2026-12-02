@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
+  KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
@@ -15,6 +15,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import { showAlert, showToast } from "@/services/appFeedback";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import {
@@ -631,7 +632,7 @@ export default function HealthCalendarScreen() {
     try {
       const elig = await isEligibleForGoogleCalendar();
       if (!elig.eligible) {
-        Alert.alert(
+        showAlert(
           "Sign In Required for Google Calendar",
           "Guest mode supports full local tasks, native alarms, and Daily Health Digest offline. Sign in with Email OTP or Google to enable two-way Google Calendar sync & Holidays.",
           [
@@ -655,9 +656,10 @@ export default function HealthCalendarScreen() {
         await Linking.openURL(authUrl);
       }
     } catch (err: any) {
-      Alert.alert(
+      showToast(
         "Google Calendar Connection",
-        err?.message || "Could not launch Google Calendar authorization."
+        err?.message || "Could not launch Google Calendar authorization.",
+        "error"
       );
     }
   };
@@ -850,7 +852,7 @@ export default function HealthCalendarScreen() {
   const handleSaveTask = async () => {
     const cleanTitle = taskTitle.trim();
     if (!cleanTitle) {
-      Alert.alert("Missing Title", "Please enter a title for your task or schedule block.");
+      showToast("Missing Title", "Please enter a title for your task or schedule block.", "warn");
       return;
     }
 
@@ -888,7 +890,7 @@ export default function HealthCalendarScreen() {
       if (triggerAt > Date.now()) {
         await scheduleLocalNotification({
           id: stringToAlarmId(alarmId),
-          title: `⏰ ${cleanTitle}`,
+          title: cleanTitle,
           body: `Scheduled task at ${formatTime12h(resolvedStartTime)}`,
           channelId: "lumen_alarms",
           triggerAtMillis: triggerAt,
@@ -1007,9 +1009,10 @@ export default function HealthCalendarScreen() {
   const handleOpenAiOrganizer = async () => {
     const pending = dayTasks.filter((t) => !t.completed);
     if (pending.length === 0) {
-      Alert.alert(
+      showToast(
         "No Pending Tasks",
-        "Add one or more pending tasks for this day first, then tap AI Organize to optimize your schedule around Google Calendar meetings and recovery."
+        "Add pending tasks for this day first, then tap AI Organize.",
+        "info"
       );
       return;
     }
@@ -1029,7 +1032,7 @@ export default function HealthCalendarScreen() {
       });
       setAiPlan(plan);
     } catch {
-      Alert.alert("AI Scheduler", "Could not generate schedule right now.");
+      showToast("AI Scheduler", "Could not generate schedule right now.", "error");
       setShowAiModal(false);
     } finally {
       setIsOrganizingAi(false);
@@ -1430,7 +1433,7 @@ export default function HealthCalendarScreen() {
 
             <View style={styles.digestMetricTile}>
               <View style={styles.digestMetricHead}>
-                <Sparkles size={13} color="#059669" />
+                <Sparkles size={13} color="#34d399" />
                 <Text style={styles.digestMetricLabel}>Wellness</Text>
               </View>
               <Text style={styles.digestMetricValue}>
@@ -1445,7 +1448,7 @@ export default function HealthCalendarScreen() {
 
             <View style={styles.digestMetricTile}>
               <View style={styles.digestMetricHead}>
-                <Utensils size={13} color="#ea580c" />
+                <Utensils size={13} color="#fbbf24" />
                 <Text style={styles.digestMetricLabel}>Nutrition</Text>
               </View>
               <Text style={styles.digestMetricValue}>
@@ -1459,7 +1462,7 @@ export default function HealthCalendarScreen() {
 
             <View style={styles.digestMetricTile}>
               <View style={styles.digestMetricHead}>
-                <Moon size={13} color="#2563eb" />
+                <Moon size={13} color="#60a5fa" />
                 <Text style={styles.digestMetricLabel}>Sleep</Text>
               </View>
               <Text style={styles.digestMetricValue}>
@@ -1478,8 +1481,8 @@ export default function HealthCalendarScreen() {
                 <Switch
                   value={gcalConn.autoSyncDigest}
                   onValueChange={handleToggleAutoSync}
-                  trackColor={{ false: "#cbd5e1", true: "#10b981" }}
-                  thumbColor="#ffffff"
+                  trackColor={{ false: "rgba(255,255,255,0.14)", true: "#10b981" }}
+                  thumbColor="#f8fafc"
                 />
               </View>
             )}
@@ -1495,20 +1498,21 @@ export default function HealthCalendarScreen() {
               ]}
             >
               {isPushingDigest ? (
-                <ActivityIndicator size="small" color="#ffffff" />
+                <ActivityIndicator size="small" color="#34d399" />
               ) : !calendarEligible ? (
                 <Lock size={13} color="#fde68a" />
               ) : (
-                <CalendarIcon size={13} color="#ffffff" />
+                <CalendarIcon size={13} color="#34d399" />
               )}
               <Text
                 style={[
                   styles.pushDigestBtnText,
                   !calendarEligible && { color: "#fde68a" },
                 ]}
+                numberOfLines={1}
               >
                 {!calendarEligible
-                  ? "Local Digest • Sign In to Sync Google Calendar"
+                  ? "Local Digest • Sign In to Sync"
                   : tokenValid
                   ? isPushingDigest
                     ? "Publishing..."
@@ -1736,7 +1740,7 @@ export default function HealthCalendarScreen() {
                         {task.syncToGcal && (
                           <View style={styles.gcalMiniPill}>
                             <Text style={styles.gcalMiniPillText}>
-                              {task.syncStatus === "synced" ? "GCal ✓" : "GCal"}
+                              {task.syncStatus === "synced" ? "GCal Synced" : "GCal"}
                             </Text>
                           </View>
                         )}
@@ -1802,7 +1806,7 @@ export default function HealthCalendarScreen() {
                             {task.syncToGcal && (
                               <View style={styles.gcalMiniPill}>
                                 <Text style={styles.gcalMiniPillText}>
-                                  {task.syncStatus === "synced" ? "GCal ✓" : "GCal"}
+                                  {task.syncStatus === "synced" ? "GCal Synced" : "GCal"}
                                 </Text>
                               </View>
                             )}
@@ -1925,8 +1929,16 @@ export default function HealthCalendarScreen() {
                 <View style={styles.emptyAgendaCard}>
                   <Text style={styles.emptyAgendaTitle}>No Matching Tasks</Text>
                   <Text style={styles.emptyAgendaSub}>
-                    Tap "+ Task" at the top to organize your daily routines, work blocks, or workouts.
+                    Create a task or workout block to organize your daily routine.
                   </Text>
+                  <PressableScale
+                    haptic="light"
+                    onPress={() => openCreateTaskModal("09:00")}
+                    style={styles.emptyAgendaBtn}
+                  >
+                    <Plus size={15} color="#06140e" />
+                    <Text style={styles.emptyAgendaBtnText}>Add Task</Text>
+                  </PressableScale>
                 </View>
               ) : (
                 filteredTasksTabList.map((task) => {
@@ -1966,7 +1978,7 @@ export default function HealthCalendarScreen() {
                           {task.syncToGcal && (
                             <View style={styles.gcalMiniPill}>
                               <Text style={styles.gcalMiniPillText}>
-                                {task.syncStatus === "synced" ? "GCal ✓" : "GCal"}
+                                {task.syncStatus === "synced" ? "GCal Synced" : "GCal"}
                               </Text>
                             </View>
                           )}
@@ -2011,7 +2023,10 @@ export default function HealthCalendarScreen() {
         animationType="slide"
         onRequestClose={() => setShowTaskModal(false)}
       >
-        <View style={styles.composerBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.composerBackdrop}
+        >
           <Pressable
             style={{ flex: 1 }}
             onPress={() => setShowTaskModal(false)}
@@ -2389,7 +2404,7 @@ export default function HealthCalendarScreen() {
               </PressableScale>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* AI Organize Day Modal */}
@@ -2625,12 +2640,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
     paddingVertical: 10,
     borderRadius: 14,
   },
   gcalConnectBtnText: {
-    color: "#0b1612",
+    color: "#f8fafc",
     fontSize: 13,
     fontWeight: "800",
   },
@@ -2853,7 +2870,9 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   digestOverallPill: {
-    backgroundColor: "#0e2a24",
+    backgroundColor: "rgba(16, 185, 129, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(16, 185, 129, 0.28)",
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
@@ -2870,11 +2889,11 @@ const styles = StyleSheet.create({
   },
   digestMetricTile: {
     width: "48.6%",
-    backgroundColor: THEME.colors.cardBgLight,
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 16,
     padding: 11,
     borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.14)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   digestMetricHead: {
     flexDirection: "row",
@@ -2895,7 +2914,7 @@ const styles = StyleSheet.create({
   miniProgressTrack: {
     height: 4,
     borderRadius: 2,
-    backgroundColor: "rgba(11, 22, 18, 0.10)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     marginTop: 5,
     overflow: "hidden",
   },
@@ -2912,6 +2931,7 @@ const styles = StyleSheet.create({
   },
   digestFooter: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
@@ -2931,24 +2951,29 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   pushDigestBtn: {
+    flex: 1,
+    minWidth: 180,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    backgroundColor: "#0e2a24",
+    backgroundColor: "rgba(16, 185, 129, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.32)",
     paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 14,
   },
   pushDigestBtnLocked: {
-    backgroundColor: "#1e293b",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
     borderColor: "rgba(245, 158, 11, 0.32)",
   },
   pushDigestBtnText: {
-    color: "#ffffff",
+    color: "#34d399",
     fontSize: 11,
     fontWeight: "800",
+    flexShrink: 1,
   },
   segmentControlsRow: {
     flexDirection: "row",
@@ -2972,15 +2997,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   segmentItemActive: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#10b981",
   },
   segmentText: {
-    color: "#b8d0c6",
+    color: "#94a3b8",
     fontSize: 12,
     fontWeight: "800",
   },
   segmentTextActive: {
-    color: "#0b1612",
+    color: "#050b08",
   },
   aiOrganizeBtn: {
     flexDirection: "row",
@@ -3107,9 +3132,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: "rgba(238, 245, 242, 0.10)",
+    backgroundColor: "rgba(9, 20, 16, 0.90)",
     borderWidth: 1,
-    borderColor: "rgba(215, 230, 224, 0.20)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 16,
     padding: 12,
   },

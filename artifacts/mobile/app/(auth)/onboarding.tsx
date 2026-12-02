@@ -10,9 +10,7 @@ import {
   Modal,
   Dimensions,
   ActivityIndicator,
-  Alert,
   PanResponder,
-  BackHandler,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useGetProfile, useUpdateProfile, getGetProfileQueryKey } from "@workspace/api-client-react";
@@ -22,6 +20,8 @@ import { getStoredGoogleUser } from "@/services/googleAuth";
 import { authService } from "@/services/authService";
 import { sheetsTelemetryService } from "@/services/sheetsTelemetryService";
 import { registerBackHandler } from "@/services/backNavigation";
+import { showToast } from "@/services/appFeedback";
+import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import {
   ClinicalProfile,
   ClinicalConditionId,
@@ -48,6 +48,11 @@ import {
   Activity,
   Heart,
   Scale,
+  Droplets,
+  Flame,
+  Sliders,
+  HeartPulse,
+  ArrowRight,
 } from "lucide-react-native";
 import * as Haptics from "expo-haptics";
 
@@ -98,6 +103,23 @@ const HEALTH_MODES = [
     desc: "Structured caloric deficit, leucine-rich protein synthesis, and metabolic rate elevation.",
   },
 ];
+
+function renderOnboardingModeIcon(id: string) {
+  switch (id) {
+    case "diabetes":
+      return <Droplets size={20} color="#38bdf8" />;
+    case "pregnancy":
+      return <HeartPulse size={20} color="#ec4899" />;
+    case "hypertension":
+      return <Activity size={20} color="#ef4444" />;
+    case "heart_health":
+      return <Heart size={20} color="#f43f5e" />;
+    case "weight_loss":
+      return <Flame size={20} color="#fb923c" />;
+    default:
+      return <Sliders size={20} color="#34d399" />;
+  }
+}
 
 // Tactile Haptic Helper
 const triggerHaptic = (style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) => {
@@ -274,7 +296,10 @@ function InteractiveRulerModal({
           <View style={styles.rulerHeaderRow}>
             <Text style={styles.rulerModalTitle}>{title}</Text>
             <Pressable style={styles.unitTogglePill} onPress={handleToggleUnit}>
-              <Text style={styles.unitToggleText}>{unit} ˅</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Text style={styles.unitToggleText}>{unit}</Text>
+                <ChevronDown size={13} color="#34d399" />
+              </View>
             </Pressable>
           </View>
 
@@ -314,7 +339,7 @@ function InteractiveRulerModal({
                 onPressOut={stopHoldRepeat}
                 accessibilityLabel="Decrease value"
               >
-                <Minus size={18} color="#d4f933" />
+                <Minus size={18} color="#10b981" />
               </Pressable>
 
               {/* Ticks Track with PanResponder (Drag left/right to slide) */}
@@ -381,13 +406,13 @@ function InteractiveRulerModal({
                 onPressOut={stopHoldRepeat}
                 accessibilityLabel="Increase value"
               >
-                <Plus size={18} color="#d4f933" />
+                <Plus size={18} color="#10b981" />
               </Pressable>
             </View>
 
             {/* Slide Gesture Instruction Hint */}
             <Text style={styles.rulerSlideHint}>
-              ← Slide finger left or right on ruler to adjust • Tap presets below →
+              Slide ruler left or right to adjust • Tap presets below
             </Text>
           </View>
 
@@ -500,7 +525,7 @@ function GoalSliderCard({
             onChange(Math.min(max, value + step));
           }}
         >
-          <Plus size={16} color="#d4f933" />
+          <Plus size={16} color="#10b981" />
         </Pressable>
       </View>
 
@@ -669,7 +694,7 @@ export default function PersonalInformationScreen() {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     if (currentStep === 1) {
       if (!name.trim()) {
-        Alert.alert("Name Required", "Please enter your name to personalize your bio-profile.");
+        showToast("Name Required", "Please enter your name to personalize your bio-profile.", "warn");
         return;
       }
       setCurrentStep(2);
@@ -869,6 +894,7 @@ export default function PersonalInformationScreen() {
 
   return (
     <View style={styles.container}>
+      <AmbientAtmosphere variant="dashboard" />
       {/* Top Header Row with Back Button & 3-Step Progress Indicator */}
       <View style={styles.topBar}>
         <Pressable style={styles.backCircleBtn} onPress={handleBack} accessibilityLabel="Back">
@@ -965,7 +991,7 @@ export default function PersonalInformationScreen() {
                         >
                           {g}
                         </Text>
-                        {gender === g && <Check size={14} color="#d4f933" strokeWidth={2.8} />}
+                        {gender === g && <Check size={14} color="#10b981" strokeWidth={2.8} />}
                       </Pressable>
                     ))}
                   </View>
@@ -1037,7 +1063,9 @@ export default function PersonalInformationScreen() {
                   >
                     <View style={styles.healthModeTopRow}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
-                        <Text style={styles.healthModeIcon}>{hm.icon}</Text>
+                        <View style={styles.healthModeIconBadge}>
+                          {renderOnboardingModeIcon(hm.id)}
+                        </View>
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.healthModeTitle, isSelected && { color: "#ffffff" }]}>
                             {hm.title}
@@ -1052,7 +1080,7 @@ export default function PersonalInformationScreen() {
                           isSelected && styles.radioCircleSelected,
                         ]}
                       >
-                        {isSelected && <Check size={12} color="#0b120f" strokeWidth={3.5} />}
+                        {isSelected && <Check size={12} color="#050b08" strokeWidth={3.5} />}
                       </View>
                     </View>
 
@@ -1152,7 +1180,7 @@ export default function PersonalInformationScreen() {
             {clinicalBadges.length > 0 && (
               <View style={styles.clinicalAlertBanner}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                  <Sparkles size={16} color="#d4f933" />
+                  <Sparkles size={16} color="#10b981" />
                   <Text style={styles.clinicalAlertTitle}>Clinically Calibrated Goals</Text>
                 </View>
                 <Text style={styles.clinicalAlertSub}>
@@ -1172,7 +1200,7 @@ export default function PersonalInformationScreen() {
             <View style={{ gap: 14 }}>
               {/* 1. Daily Steps */}
               <GoalSliderCard
-                icon={<Footprints size={18} color="#047857" />}
+                icon={<Footprints size={18} color="#34d399" />}
                 title="Daily Steps Target"
                 value={stepsTarget}
                 unit="steps"
@@ -1185,7 +1213,7 @@ export default function PersonalInformationScreen() {
 
               {/* 2. Daily Calories */}
               <GoalSliderCard
-                icon={<Utensils size={18} color="#b45309" />}
+                icon={<Utensils size={18} color="#fbbf24" />}
                 title="Daily Caloric Intake"
                 value={calorieTarget}
                 unit="kcal"
@@ -1201,7 +1229,7 @@ export default function PersonalInformationScreen() {
 
               {/* 3. Daily Protein */}
               <GoalSliderCard
-                icon={<Sparkles size={18} color="#d4f933" />}
+                icon={<Sparkles size={18} color="#10b981" />}
                 title="Protein Target"
                 value={proteinTarget}
                 unit="g"
@@ -1217,7 +1245,7 @@ export default function PersonalInformationScreen() {
 
               {/* 4. Daily Sleep */}
               <GoalSliderCard
-                icon={<Moon size={18} color="#4338ca" />}
+                icon={<Moon size={18} color="#a5b4fc" />}
                 title="Sleep Duration"
                 value={sleepTargetHours}
                 unit="hrs"
@@ -1230,7 +1258,7 @@ export default function PersonalInformationScreen() {
 
               {/* 5. Screen Time Limit */}
               <GoalSliderCard
-                icon={<Smartphone size={18} color="#0284c7" />}
+                icon={<Smartphone size={18} color="#38bdf8" />}
                 title="Mindful Screen Time Limit"
                 value={screenLimitMinutes}
                 unit="m"
@@ -1259,9 +1287,12 @@ export default function PersonalInformationScreen() {
           {isSubmitting ? (
             <ActivityIndicator size="small" color="#0b1410" />
           ) : (
-            <Text style={styles.nextVibrantBtnText}>
-              {currentStep === 3 ? "Complete Setup & Launch ➔" : "Next"}
-            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={styles.nextVibrantBtnText}>
+                {currentStep === 3 ? "Complete Setup & Launch" : "Next"}
+              </Text>
+              <ArrowRight size={17} color="#050b08" strokeWidth={2.6} />
+            </View>
           )}
         </Pressable>
       </View>
@@ -1330,7 +1361,7 @@ export default function PersonalInformationScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#0b120f", // Sleek dark charcoal background matching reference video
+    backgroundColor: "#050b08", // Sleek dark charcoal background matching reference video
     paddingTop: Platform.OS === "ios" ? 54 : 36,
   },
   topBar: {
@@ -1371,7 +1402,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255, 255, 255, 0.14)",
   },
   stepDotActive: {
-    backgroundColor: "#d4f933",
+    backgroundColor: "#10b981",
   },
   scrollContent: {
     paddingHorizontal: 22,
@@ -1402,7 +1433,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   capsuleInputBox: {
-    backgroundColor: "#131e18",
+    backgroundColor: "rgba(9, 20, 16, 0.92)",
     height: 52,
     borderRadius: 26,
     borderWidth: 1,
@@ -1421,7 +1452,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   capsulePillBtn: {
-    backgroundColor: "#131e18",
+    backgroundColor: "rgba(9, 20, 16, 0.92)",
     height: 52,
     borderRadius: 26,
     borderWidth: 1,
@@ -1461,7 +1492,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   genderDropdownItemActive: {
-    backgroundColor: "rgba(212, 249, 51, 0.12)",
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
   },
   genderItemText: {
     color: "#c2d4cb",
@@ -1469,13 +1500,13 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   genderItemTextActive: {
-    color: "#d4f933",
+    color: "#10b981",
     fontWeight: "900",
   },
 
   // Step 2: Health Mode / Diseases Cards
   healthModeCard: {
-    backgroundColor: "#131e18",
+    backgroundColor: "rgba(9, 20, 16, 0.92)",
     borderRadius: 18,
     padding: 16,
     borderWidth: 1.5,
@@ -1483,9 +1514,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   healthModeCardSelected: {
-    borderColor: "#d4f933",
-    backgroundColor: "rgba(212, 249, 51, 0.06)",
-    shadowColor: "#d4f933",
+    borderColor: "#10b981",
+    backgroundColor: "rgba(16, 185, 129, 0.06)",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
     shadowRadius: 8,
@@ -1495,6 +1526,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  healthModeIconBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   healthModeIcon: {
     fontSize: 22,
@@ -1525,13 +1566,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   radioCircleSelected: {
-    backgroundColor: "#d4f933",
-    borderColor: "#d4f933",
+    backgroundColor: "#10b981",
+    borderColor: "#10b981",
   },
 
   // Step 3: Goals Stepper Cards
   goalCard: {
-    backgroundColor: "#131e18",
+    backgroundColor: "rgba(9, 20, 16, 0.92)",
     borderRadius: 18,
     padding: 16,
     borderWidth: 1,
@@ -1549,7 +1590,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   goalValueText: {
-    color: "#d4f933",
+    color: "#10b981",
     fontSize: 17,
     fontWeight: "900",
   },
@@ -1585,7 +1626,7 @@ const styles = StyleSheet.create({
   goalTrackFill: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#d4f933",
+    backgroundColor: "#10b981",
   },
   goalTrackKnob: {
     position: "absolute",
@@ -1595,7 +1636,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: "#ffffff",
     borderWidth: 2,
-    borderColor: "#d4f933",
+    borderColor: "#10b981",
   },
   goalPresetsRow: {
     flexDirection: "row",
@@ -1612,8 +1653,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.09)",
   },
   goalPresetPillSelected: {
-    backgroundColor: "rgba(212, 249, 51, 0.18)",
-    borderColor: "#d4f933",
+    backgroundColor: "rgba(16, 185, 129, 0.18)",
+    borderColor: "#10b981",
   },
   goalPresetText: {
     color: "#8ea69b",
@@ -1621,7 +1662,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   goalPresetTextSelected: {
-    color: "#d4f933",
+    color: "#10b981",
     fontWeight: "800",
   },
 
@@ -1632,16 +1673,19 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     paddingHorizontal: 22,
+    paddingTop: 12,
     paddingBottom: Platform.OS === "ios" ? 34 : 20,
-    backgroundColor: "#0b120f",
+    backgroundColor: "rgba(5, 11, 8, 0.94)",
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
   },
   nextVibrantBtn: {
     height: 54,
-    backgroundColor: "#d4f933", // Electric Lime
+    backgroundColor: "#10b981", // Electric Lime
     borderRadius: 27,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#d4f933",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 10,
@@ -1700,7 +1744,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   unitToggleText: {
-    color: "#d4f933",
+    color: "#10b981",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -1709,7 +1753,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   valueBubble: {
-    backgroundColor: "#d4f933",
+    backgroundColor: "#10b981",
     borderRadius: 16,
     paddingHorizontal: 16,
     paddingVertical: 5,
@@ -1717,7 +1761,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
-    shadowColor: "#d4f933",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.5,
     shadowRadius: 8,
@@ -1755,7 +1799,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 6,
     borderLeftColor: "transparent",
     borderRightColor: "transparent",
-    borderTopColor: "#d4f933",
+    borderTopColor: "#10b981",
   },
   rulerDragWrapper: {
     paddingVertical: 14,
@@ -1775,9 +1819,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: "rgba(212, 249, 51, 0.12)",
+    backgroundColor: "rgba(16, 185, 129, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(212, 249, 51, 0.28)",
+    borderColor: "rgba(16, 185, 129, 0.28)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1800,8 +1844,8 @@ const styles = StyleSheet.create({
   tickBarCenter: {
     width: 3.5,
     height: 40,
-    backgroundColor: "#d4f933",
-    shadowColor: "#d4f933",
+    backgroundColor: "#10b981",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.9,
     shadowRadius: 6,
@@ -1823,7 +1867,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   tickNumberCenter: {
-    color: "#d4f933",
+    color: "#10b981",
     fontWeight: "900",
   },
   rulerSlideHint: {
@@ -1848,8 +1892,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.1)",
   },
   rulerPresetPillActive: {
-    backgroundColor: "rgba(212, 249, 51, 0.18)",
-    borderColor: "#d4f933",
+    backgroundColor: "rgba(16, 185, 129, 0.18)",
+    borderColor: "#10b981",
   },
   rulerPresetText: {
     color: "#8ea69b",
@@ -1857,16 +1901,16 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   rulerPresetTextActive: {
-    color: "#d4f933",
+    color: "#10b981",
     fontWeight: "900",
   },
   confirmVibrantBtn: {
     height: 52,
-    backgroundColor: "#d4f933",
+    backgroundColor: "#10b981",
     borderRadius: 26,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#d4f933",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
@@ -1907,8 +1951,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.1)",
   },
   chipActive: {
-    backgroundColor: "rgba(212, 249, 51, 0.15)",
-    borderColor: "#d4f933",
+    backgroundColor: "rgba(16, 185, 129, 0.15)",
+    borderColor: "#10b981",
   },
   chipText: {
     fontSize: 11,
@@ -1916,7 +1960,7 @@ const styles = StyleSheet.create({
     color: "#9cb6ab",
   },
   chipTextActive: {
-    color: "#d4f933",
+    color: "#10b981",
     fontWeight: "900",
   },
   medsToggleRow: {
@@ -1936,8 +1980,8 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   checkboxBoxActive: {
-    backgroundColor: "#d4f933",
-    borderColor: "#d4f933",
+    backgroundColor: "#10b981",
+    borderColor: "#10b981",
   },
   medsToggleText: {
     fontSize: 12,
@@ -1958,7 +2002,7 @@ const styles = StyleSheet.create({
   clinicalAlertTitle: {
     fontSize: 14,
     fontWeight: "900",
-    color: "#d4f933",
+    color: "#10b981",
     letterSpacing: -0.2,
   },
   clinicalAlertSub: {

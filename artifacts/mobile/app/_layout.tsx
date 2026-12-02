@@ -6,6 +6,7 @@ import { useGetMyProfile, getGetMyProfileQueryKey, setBaseUrl } from "@workspace
 import { storage } from "@/services/storage";
 import { isCalendarOAuthUrl, parseGoogleCalendarRedirect } from "@/services/googleAuth";
 import { SplashDotRing } from "@/components/motion/SplashDotRing";
+import { ObsidianFeedbackHost } from "@/components/ui/ObsidianFeedbackHost";
 import "@/services/backNavigation";
 
 const IS_WEB = Platform.OS === "web";
@@ -445,6 +446,7 @@ function AuthGate() {
       ) : (
         <SplashOverlayNative showSplash={showSplash} />
       )}
+      <ObsidianFeedbackHost />
     </View>
   );
 }
