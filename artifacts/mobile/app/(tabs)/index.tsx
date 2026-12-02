@@ -604,14 +604,18 @@ export default function DashboardScreen() {
       }
     });
 
-    // Initialize the automated 24/7 midnight rollover watcher
-    dailyRolloverService.initDailyRolloverWatcher(async (newDateKey) => {
+    // Initialize the automated 24/7 midnight rollover watcher with cleanup
+    const unsubRollover = dailyRolloverService.initDailyRolloverWatcher(async () => {
       setShowFreshDayToast(true);
       refetch();
       refetchWorkouts();
       refetchTimeline();
       loadLocalHealthState();
     });
+
+    return () => {
+      unsubRollover();
+    };
   }, [loadLocalHealthState]);
 
   // Auto-dismiss fresh day toast after 6 seconds
@@ -1339,7 +1343,7 @@ export default function DashboardScreen() {
 
           <View style={styles.brandIconWrapper}>
             <Image
-              source={require("../../assets/icon.png")}
+              source={require("../../assets/icon-ui.png")}
               style={styles.brandIconImg}
               resizeMode="cover"
             />

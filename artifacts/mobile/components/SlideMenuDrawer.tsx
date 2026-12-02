@@ -488,7 +488,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
 
           <View style={{ alignItems: "center", marginTop: 24, marginBottom: 12 }}>
             <Image
-              source={require("../assets/icon.png")}
+              source={require("../assets/icon-ui.png")}
               style={{ width: 36, height: 36, borderRadius: 10, marginBottom: 6 }}
               resizeMode="cover"
             />

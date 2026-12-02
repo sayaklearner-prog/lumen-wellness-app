@@ -354,7 +354,11 @@ export const MASTER_ACHIEVEMENTS: Omit<Achievement, "currentValue" | "progressPe
 /**
  * Calculates current consecutive active logging days streak.
  */
-export async function calculateStreakDays(): Promise<{ currentStreak: number; bestStreak: number }> {
+export async function calculateStreakDays(prefetched?: {
+  meals?: any[];
+  workouts?: any[];
+  sleepSessions?: any[];
+}): Promise<{ currentStreak: number; bestStreak: number }> {
   try {
     const todayStr = new Date().toISOString().split("T")[0];
 
@@ -373,12 +377,12 @@ export async function calculateStreakDays(): Promise<{ currentStreak: number; be
     // Always add today
     datesSet.add(todayStr);
 
-    // Also pull historical dates from SQLite tables
+    // Pull historical dates from SQLite tables (reusing prefetched records when available)
     try {
       const [meals, workouts, sleep] = await Promise.all([
-        getMeals(),
-        getWorkouts(),
-        getSleepSessions(),
+        prefetched?.meals ? Promise.resolve(prefetched.meals) : getMeals(),
+        prefetched?.workouts ? Promise.resolve(prefetched.workouts) : getWorkouts(),
+        prefetched?.sleepSessions ? Promise.resolve(prefetched.sleepSessions) : getSleepSessions(),
       ]);
       meals.forEach((m) => {
         if (m.loggedAt) datesSet.add(m.loggedAt.split("T")[0]);
@@ -492,10 +496,9 @@ export async function evaluateAchievements(): Promise<{
   newlyUnlocked: Achievement[];
   gamification: GamificationProfile;
 }> {
-  // 1. Fetch live telemetry snapshots in parallel
+  // 1. Fetch live telemetry snapshots in parallel cleanly (single scan per table)
   const [
     unlockedMap,
-    streakInfo,
     meals,
     workouts,
     sleepSessions,
@@ -506,7 +509,6 @@ export async function evaluateAchievements(): Promise<{
     contactsJson,
   ] = await Promise.all([
     getUnlockedRecords(),
-    calculateStreakDays(),
     getMeals().catch(() => []),
     getWorkouts().catch(() => []),
     getSleepSessions().catch(() => []),
@@ -516,6 +518,8 @@ export async function evaluateAchievements(): Promise<{
     getCoachMessages("1").catch(() => []),
     storage.getItem("lumen_emergency_contacts").catch(() => null),
   ]);
+
+  const streakInfo = await calculateStreakDays({ meals, workouts, sleepSessions });
 
   // 2. Fetch live sensor step count
   const sensorMetrics = fitnessWatchSensor.getSnapshot();

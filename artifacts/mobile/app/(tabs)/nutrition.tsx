@@ -65,10 +65,16 @@ import THEME from "@/constants/theme";
 import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import {
   analyzeFoodImageWithGemini,
+  compressImageDataUrl,
   estimateNutritionFromFoodDescription,
   getGeminiApiKey,
   isValidGeminiApiKey,
 } from "@/services/geminiAi";
+
+const sanitizeMealsForStorageMirror = (list: MealRecord[]): MealRecord[] =>
+  list.map((m) =>
+    m.photoUrl?.startsWith("data:") ? { ...m, photoUrl: undefined } : m
+  );
 
 const triggerHaptic = (style: "light" | "medium" | "heavy" | "success" = "light") => {
   if (Platform.OS === "web") return;
@@ -342,7 +348,7 @@ export default function NutritionScreen() {
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.8,
+        quality: 0.55,
         base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -373,7 +379,7 @@ export default function NutritionScreen() {
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.8,
+        quality: 0.55,
         base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -391,9 +397,11 @@ export default function NutritionScreen() {
     const file = e.target?.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        const dataUrl = reader.result as string;
-        processImageForNutrition(dataUrl, dataUrl);
+      reader.onloadend = async () => {
+        const rawDataUrl = reader.result as string;
+        const compressed = await compressImageDataUrl(rawDataUrl, 480, 0.6);
+        const safeUri = compressed.dataUrl || rawDataUrl;
+        processImageForNutrition(safeUri, safeUri);
       };
       reader.readAsDataURL(file);
     }
@@ -425,7 +433,10 @@ export default function NutritionScreen() {
     await saveMeal(scannedMeal);
     const updated = [scannedMeal, ...localMeals];
     setLocalMeals(updated);
-    await storage.setItem("lumen_local_meals", JSON.stringify(updated));
+    await storage.setItem(
+      "lumen_local_meals",
+      JSON.stringify(sanitizeMealsForStorageMirror(updated))
+    );
 
     try {
       await createMealMutation.mutateAsync({
@@ -448,7 +459,10 @@ export default function NutritionScreen() {
       setScanResult(null);
       Alert.alert("Meal Logged! 🎉", `"${scanResult.name}" (${scanResult.calories} kcal) added to ${scanResult.mealType}.`);
     } catch {
-      await queueOfflineLog("meal", "/api/meals", scannedMeal);
+      const queuePayload = scannedMeal.photoUrl?.startsWith("data:")
+        ? { ...scannedMeal, photoUrl: undefined }
+        : scannedMeal;
+      await queueOfflineLog("meal", "/api/meals", queuePayload);
       setShowScanModal(false);
       setSelectedImageUri(null);
       setScanResult(null);
@@ -518,7 +532,10 @@ export default function NutritionScreen() {
     await saveMeal(mealToSave);
     const updated = [mealToSave, ...localMeals];
     setLocalMeals(updated);
-    await storage.setItem("lumen_local_meals", JSON.stringify(updated));
+    await storage.setItem(
+      "lumen_local_meals",
+      JSON.stringify(sanitizeMealsForStorageMirror(updated))
+    );
 
     qc.setQueryData(getListMealsQueryKey(), (old: any) => [mealToSave, ...(Array.isArray(old) ? old : [])]);
     qc.setQueryData(getGetTodayDashboardQueryKey(), (old: any) => {
@@ -626,7 +643,10 @@ export default function NutritionScreen() {
     const updatedLocal = [newMeal, ...localMeals];
     setLocalMeals(updatedLocal);
     try {
-      await storage.setItem("lumen_local_meals", JSON.stringify(updatedLocal));
+      await storage.setItem(
+        "lumen_local_meals",
+        JSON.stringify(sanitizeMealsForStorageMirror(updatedLocal))
+      );
     } catch (e) {
       console.warn("Storage save error:", e);
     }
@@ -692,7 +712,10 @@ export default function NutritionScreen() {
             const remainingLocal = localMeals.filter((m) => String(m.id) !== String(id));
             setLocalMeals(remainingLocal);
             try {
-              await storage.setItem("lumen_local_meals", JSON.stringify(remainingLocal));
+              await storage.setItem(
+                "lumen_local_meals",
+                JSON.stringify(sanitizeMealsForStorageMirror(remainingLocal))
+              );
             } catch {}
 
             qc.setQueryData(getListMealsQueryKey(), (old: any) =>

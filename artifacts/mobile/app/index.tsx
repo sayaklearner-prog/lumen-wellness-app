@@ -148,7 +148,7 @@ export default function RootIndex() {
   return (
     <View style={styles.container}>
       <Image
-        source={require("../assets/icon.png")}
+        source={require("../assets/icon-ui.png")}
         style={styles.logo}
         resizeMode="cover"
       />

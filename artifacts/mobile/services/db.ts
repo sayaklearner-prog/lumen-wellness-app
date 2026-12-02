@@ -272,23 +272,74 @@ export interface CachedGcalEventRecord {
 // In-memory web fallback store that mirrors SQLite schema and persists to localStorage
 const WEB_STORAGE_KEY = "lumen_master_sql_store";
 
-function getWebStore(): Record<string, any> {
-  if (typeof localStorage === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(WEB_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
+let webStoreCache: Record<string, any> | null = null;
+let webStoreFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let webStoreDirty = false;
+let webStoreListenersBound = false;
 
-function saveWebStore(data: Record<string, any>) {
-  if (typeof localStorage === "undefined") return;
+export function flushWebStore(): void {
+  if (!webStoreDirty || !webStoreCache || typeof localStorage === "undefined") return;
+  if (webStoreFlushTimer) {
+    clearTimeout(webStoreFlushTimer);
+    webStoreFlushTimer = null;
+  }
   try {
-    localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(WEB_STORAGE_KEY, JSON.stringify(webStoreCache));
+    webStoreDirty = false;
   } catch (e) {
     console.warn("Web localStorage save failed", e);
   }
+}
+
+function bindWebStoreFlushListeners(): void {
+  if (webStoreListenersBound || typeof window === "undefined") return;
+  webStoreListenersBound = true;
+  try {
+    window.addEventListener("pagehide", flushWebStore);
+    window.addEventListener("beforeunload", flushWebStore);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flushWebStore();
+      });
+    }
+  } catch {}
+}
+
+function getWebStore(): Record<string, any> {
+  if (webStoreCache) return webStoreCache;
+  if (typeof localStorage === "undefined") {
+    webStoreCache = {};
+    return webStoreCache;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_STORAGE_KEY);
+    webStoreCache = raw ? JSON.parse(raw) : {};
+  } catch {
+    webStoreCache = {};
+  }
+  bindWebStoreFlushListeners();
+  return webStoreCache!;
+}
+
+function saveWebStore(data: Record<string, any>, immediate = false) {
+  webStoreCache = data;
+  if (typeof localStorage === "undefined") return;
+  // On native iOS/Android SQLite builds, avoid redundant full-DB localStorage JSON dumps.
+  if (Platform.OS !== "web") return;
+
+  webStoreDirty = true;
+  bindWebStoreFlushListeners();
+
+  if (immediate) {
+    flushWebStore();
+    return;
+  }
+
+  if (webStoreFlushTimer) return;
+  webStoreFlushTimer = setTimeout(() => {
+    webStoreFlushTimer = null;
+    flushWebStore();
+  }, 250);
 }
 
 let nativeDbInstance: any = null;

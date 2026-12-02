@@ -456,7 +456,7 @@ export default function WelcomeScreen() {
         <View style={styles.topHeader}>
           <View style={styles.brandLockupRow}>
             <Image
-              source={require("../../assets/icon.png")}
+              source={require("../../assets/icon-ui.png")}
               style={styles.topBrandIcon}
               resizeMode="cover"
             />

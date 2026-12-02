@@ -30,39 +30,48 @@ class DailyRolloverService {
   private isRollingOver = false;
   private midnightTimer: any = null;
   private appStateSubscription: any = null;
+  private visibilityListenerBound = false;
   private listeners: Set<RolloverListener> = new Set();
 
   /**
-   * Initialize the midnight watcher lifecycle:
+   * Initialize the midnight watcher lifecycle and return a cleanup unsubscribe function:
    * 1. Check if today is already a new day compared to last active date.
    * 2. Arm precise local midnight timer.
-   * 3. Attach AppState listener to handle device wakeup / screen unlock.
+   * 3. Attach AppState & Web visibilitychange listeners to handle device wakeup.
    */
-  public async initDailyRolloverWatcher(onRollover?: RolloverListener): Promise<void> {
+  public initDailyRolloverWatcher(onRollover?: RolloverListener): () => void {
     if (onRollover) {
       this.listeners.add(onRollover);
     }
 
     if (this.isInitialized) {
-      // If already initialized, just run an immediate check
-      await this.checkAndPerformDailyRollover();
-      return;
+      this.checkAndPerformDailyRollover();
+    } else {
+      this.isInitialized = true;
+      this.checkAndPerformDailyRollover();
+      this.scheduleNextMidnightTimer();
+
+      this.appStateSubscription = AppState.addEventListener("change", (nextState: AppStateStatus) => {
+        if (nextState === "active") {
+          this.checkAndPerformDailyRollover();
+        }
+      });
+
+      if (Platform.OS === "web" && typeof document !== "undefined" && !this.visibilityListenerBound) {
+        this.visibilityListenerBound = true;
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            this.checkAndPerformDailyRollover();
+          }
+        });
+      }
     }
 
-    this.isInitialized = true;
-
-    // 1. Initial startup check
-    await this.checkAndPerformDailyRollover();
-
-    // 2. Schedule next midnight timer
-    this.scheduleNextMidnightTimer();
-
-    // 3. AppState change listener (resuming from background/sleep)
-    this.appStateSubscription = AppState.addEventListener("change", (nextState: AppStateStatus) => {
-      if (nextState === "active") {
-        this.checkAndPerformDailyRollover();
+    return () => {
+      if (onRollover) {
+        this.listeners.delete(onRollover);
       }
-    });
+    };
   }
 
   /**

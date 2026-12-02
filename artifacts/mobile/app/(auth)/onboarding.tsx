@@ -119,7 +119,7 @@ interface InteractiveRulerModalProps {
   max: number;
   step?: number;
   unit: string;
-  onToggleUnit: () => void;
+  onToggleUnit: (latestValue?: number) => void;
   presets?: number[];
   onChange: (val: number) => void;
   onConfirm: () => void;
@@ -174,9 +174,10 @@ function InteractiveRulerModal({
 
   const handleToggleUnit = () => {
     triggerHaptic();
-    onChange(currentValRef.current);
+    const latest = currentValRef.current;
+    onChange(latest);
     if (onToggleUnit) {
-      onToggleUnit();
+      onToggleUnit(latest);
     }
   };
 
@@ -591,6 +592,7 @@ export default function PersonalInformationScreen() {
   const [screenLimitMinutes, setScreenLimitMinutes] = useState<number>(
     profile?.dailyScreenTimeLimitMinutes || 180
   );
+  const [hasCustomStep3Macros, setHasCustomStep3Macros] = useState<boolean>(false);
 
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
@@ -616,14 +618,16 @@ export default function PersonalInformationScreen() {
     initUserSession();
   }, [profile]);
 
-  // Adjust calorie and protein defaults when weight/height changes
+  // Adjust calorie and protein defaults when weight/gender changes (in kg, unless customized in Step 3)
   useEffect(() => {
+    if (hasCustomStep3Macros) return;
     const isMale = gender === "Male";
-    const baseCals = isMale ? Math.round(weightVal * 28 + 350) : Math.round(weightVal * 26 + 200);
-    const baseProtein = Math.round(weightVal * 1.6);
+    const weightKg = weightUnit === "LBS" ? weightVal / 2.20462 : weightVal;
+    const baseCals = isMale ? Math.round(weightKg * 28 + 350) : Math.round(weightKg * 26 + 200);
+    const baseProtein = Math.round(weightKg * 1.6);
     setCalorieTarget(Math.max(1600, Math.min(3200, baseCals)));
     setProteinTarget(Math.max(70, Math.min(200, baseProtein)));
-  }, [weightVal, gender]);
+  }, [weightVal, weightUnit, gender, hasCustomStep3Macros]);
 
   // Navigation handlers
   const handleBack = () => {
@@ -703,6 +707,7 @@ export default function PersonalInformationScreen() {
           age: 30,
         }
       );
+      setHasCustomStep3Macros(false);
       setStepsTarget(targets.stepsTarget);
       setCalorieTarget(targets.calorieTarget);
       setProteinTarget(targets.proteinTarget);
@@ -1188,7 +1193,10 @@ export default function PersonalInformationScreen() {
                 max={3500}
                 step={50}
                 presets={[1800, 2000, 2200, 2500]}
-                onChange={setCalorieTarget}
+                onChange={(val) => {
+                  setHasCustomStep3Macros(true);
+                  setCalorieTarget(val);
+                }}
               />
 
               {/* 3. Daily Protein */}
@@ -1201,7 +1209,10 @@ export default function PersonalInformationScreen() {
                 max={220}
                 step={5}
                 presets={[80, 100, 120, 140, 160]}
-                onChange={setProteinTarget}
+                onChange={(val) => {
+                  setHasCustomStep3Macros(true);
+                  setProteinTarget(val);
+                }}
               />
 
               {/* 4. Daily Sleep */}
@@ -1266,14 +1277,15 @@ export default function PersonalInformationScreen() {
         max={weightUnit === "KG" ? 200 : 440}
         step={1}
         unit={weightUnit}
-        onToggleUnit={() => {
+        onToggleUnit={(latestWeight) => {
           triggerHaptic();
+          const sourceVal = typeof latestWeight === "number" ? latestWeight : weightVal;
           if (weightUnit === "KG") {
             setWeightUnit("LBS");
-            setWeightVal(Math.round(weightVal * 2.20462));
+            setWeightVal(Math.round(sourceVal * 2.20462));
           } else {
             setWeightUnit("KG");
-            setWeightVal(Math.round(weightVal / 2.20462));
+            setWeightVal(Math.round(sourceVal / 2.20462));
           }
         }}
         presets={weightUnit === "KG" ? [55, 60, 65, 70, 75, 80, 85, 90] : [120, 135, 150, 165, 180, 195]}
@@ -1293,15 +1305,16 @@ export default function PersonalInformationScreen() {
         max={heightUnit === "Cm" ? 230 : 8}
         step={1}
         unit={heightUnit}
-        onToggleUnit={() => {
+        onToggleUnit={(latestHeight) => {
           triggerHaptic();
+          const sourceHeight = typeof latestHeight === "number" ? latestHeight : heightVal;
           if (heightUnit === "Cm") {
             setHeightUnit("Ft");
-            const ft = Math.max(3, Math.min(8, Math.round(heightVal / 30.48)));
+            const ft = Math.max(3, Math.min(8, Math.round(sourceHeight / 30.48)));
             setHeightVal(ft);
           } else {
             setHeightUnit("Cm");
-            const cm = Math.max(110, Math.min(230, Math.round(heightVal * 30.48)));
+            const cm = Math.max(110, Math.min(230, Math.round(sourceHeight * 30.48)));
             setHeightVal(cm);
           }
         }}

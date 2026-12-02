@@ -471,7 +471,7 @@ export default function CoachScreen() {
           <View>
             <View style={styles.logoRow}>
               <Image
-                source={require("../../assets/icon.png")}
+                source={require("../../assets/icon-ui.png")}
                 style={{ width: 28, height: 28, borderRadius: 8, marginRight: 8 }}
                 resizeMode="cover"
               />
