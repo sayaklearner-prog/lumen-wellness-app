@@ -10,10 +10,8 @@ import {
   Platform, 
   Switch, 
   ActivityIndicator, 
-  Alert,
   Modal,
   Linking,
-  BackHandler,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { 
@@ -64,7 +62,12 @@ import {
   Send,
   Trophy,
   MapPin,
+  HeartPulse,
+  Utensils,
+  Sun,
 } from "lucide-react-native";
+import { showAlert, showToast } from "@/services/appFeedback";
+import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import { locationService, UserLocationData } from "@/services/locationService";
 import { 
   getBiometricsEnabled, 
@@ -175,6 +178,36 @@ const COACH_PERSONAS = [
   { id: "recovery", title: "Recovery Specialist", desc: "Prioritizes deep sleep, HRV rejuvenation & burnout prevention", icon: "🌙" },
 ];
 
+function renderHealthModeIcon(id: string, color: string) {
+  switch (id) {
+    case "diabetes":
+      return <Droplets size={20} color={color} />;
+    case "pregnancy":
+      return <HeartPulse size={20} color={color} />;
+    case "hypertension":
+      return <Activity size={20} color={color} />;
+    case "weight_loss":
+      return <Flame size={20} color={color} />;
+    case "athletic":
+      return <Zap size={20} color={color} />;
+    default:
+      return <Sliders size={20} color={color} />;
+  }
+}
+
+function renderPersonaIcon(id: string) {
+  switch (id) {
+    case "athletic":
+      return <Trophy size={20} color="#fbbf24" />;
+    case "holistic":
+      return <Sparkles size={20} color="#34d399" />;
+    case "strict":
+      return <Shield size={20} color="#38bdf8" />;
+    default:
+      return <Moon size={20} color="#a78bfa" />;
+  }
+}
+
 export default function SettingsScreen() {
   const router = useRouter();
   const qc = useQueryClient();
@@ -272,7 +305,7 @@ export default function SettingsScreen() {
     setClinicalBadges(targets.clinicalBadges);
     setClinicalNotes(targets.clinicalNotes);
 
-    Alert.alert(
+    showAlert(
       "Targets Auto-Adjusted",
       `Recalculated targets for: ${targets.clinicalBadges.join(" • ")}\n\nSteps: ${targets.stepsTarget.toLocaleString()} | Calories: ${targets.calorieTarget} kcal | Protein: ${targets.proteinTarget}g | Carbs: ${targets.carbsTarget}g`
     );
@@ -507,18 +540,19 @@ export default function SettingsScreen() {
   const handleSaveGeminiKey = async () => {
     const cleanKey = geminiKey.trim();
     if (!cleanKey) {
-      Alert.alert("Empty Key", "Please paste a valid Google Gemini API key from Google AI Studio.");
+      showToast("Empty Key", "Please paste a valid Google Gemini API key from Google AI Studio.", "warn");
       return;
     }
     setIsSavingGemini(true);
     try {
       await setGeminiApiKey(cleanKey);
-      Alert.alert(
+      showToast(
         "Gemini API Key Saved",
-        "Your Google Gemini API key has been securely saved and activated across 3-Pillar Clinical Synthesis, Food Scanner, and Coach Advisor."
+        "Activated across 3-Pillar Clinical Synthesis, Food Scanner & Coach.",
+        "success"
       );
     } catch (e: any) {
-      Alert.alert("Error Saving Key", e?.message || "Failed saving key.");
+      showToast("Error Saving Key", e?.message || "Failed saving key.", "error");
     } finally {
       setIsSavingGemini(false);
     }
@@ -569,12 +603,12 @@ export default function SettingsScreen() {
     setNotifOsGranted(granted);
     setNotifPerm(granted);
     if (granted) {
-      Alert.alert("Permission Granted", "Proactive alerts and background reminders are now enabled.");
+      showToast("Permission Granted", "Proactive alerts and background reminders are now enabled.", "success");
       await syncNotificationSchedules(notificationPrefs);
     } else {
-      Alert.alert(
+      showAlert(
         "Permission Denied",
-        "Android notification permission is disabled. Would you like to open System Settings to allow notifications?",
+        "Android notification permission is disabled. Open System Settings to allow notifications?",
         [
           { text: "Cancel", style: "cancel" },
           { text: "Open Settings", onPress: openSystemNotificationSettings }
@@ -605,13 +639,14 @@ export default function SettingsScreen() {
           locationSource: res.location.source,
         }).catch(() => {});
 
-        Alert.alert(
+        showToast(
           res.granted ? "GPS Location Connected" : "Regional Location Resolved",
-          `Real-time location updated to: ${res.location.formattedLocation} (${res.location.source === "gps" ? "Exact GPS" : "Coarse Network"}).`
+          `${res.location.formattedLocation} (${res.location.source === "gps" ? "GPS" : "Network"})`,
+          "success"
         );
       }
     } catch (err: any) {
-      Alert.alert("Location Update Error", err?.message || "Failed to retrieve location.");
+      showToast("Location Update Error", err?.message || "Failed to retrieve location.", "error");
     } finally {
       setIsUpdatingLocation(false);
     }
@@ -732,13 +767,14 @@ export default function SettingsScreen() {
       ]);
 
       await qc.invalidateQueries({ queryKey: getGetProfileQueryKey() });
-      Alert.alert(
+      showToast(
         "Biological Targets Synchronized",
-        "Your personalized baseline goals, macro thresholds, and health protocols have been saved across device memory and cloud intelligence."
+        "Baseline goals & macro thresholds saved across device memory and cloud.",
+        "success"
       );
     } catch (err: any) {
       console.warn("Error saving targets:", err);
-      Alert.alert("Preferences Saved", "Settings and bio-baselines updated in local device memory.");
+      showToast("Preferences Saved", "Settings and bio-baselines updated locally.", "info");
     } finally {
       setIsSavingTargets(false);
     }
@@ -751,12 +787,12 @@ export default function SettingsScreen() {
       const res = await nativeStepCounter.requestPermissions();
       setHasStepPermission(res.granted);
       if (res.granted) {
-        Alert.alert("Success", "24/7 Background Step Pedometer is active! Steps will continue counting when Lumen is closed or the screen is off.");
+        showToast("24/7 Pedometer Active", "Background step tracking continues when app is closed.", "success");
       } else {
-        Alert.alert("Permission Required", "Please grant Activity Recognition in Android Settings > Apps > Lumen > Permissions.");
+        showToast("Permission Required", "Grant Activity Recognition in Android Settings > Apps > Lumen.", "warn");
       }
     } catch (e: any) {
-      Alert.alert("Error", e?.message || "Could not request step permission.");
+      showToast("Error", e?.message || "Could not request step permission.", "error");
     } finally {
       setIsRequestingPedometer(false);
     }
@@ -781,7 +817,7 @@ export default function SettingsScreen() {
     try {
       await Linking.openSettings();
     } catch {
-      Alert.alert("Notice", "Please open Android Settings > Apps > Lumen to manage system permissions.");
+      showToast("System Settings", "Open Android Settings > Apps > Lumen to manage permissions.", "info");
     }
   };
 
@@ -808,9 +844,9 @@ export default function SettingsScreen() {
     try {
       await syncHealthData();
       await qc.invalidateQueries();
-      Alert.alert("Cloud Sync Complete", "Health data, telemetry, and biometric logs are synchronized with cloud servers.");
+      showToast("Cloud Sync Complete", "Health data & biometric logs synchronized cleanly.", "success");
     } catch (e: any) {
-      Alert.alert("Offline Persisted", "Local health records are safe in SQLite storage.");
+      showToast("Offline Persisted", "Local health records are safe in SQLite storage.", "info");
     } finally {
       setIsSyncing(false);
     }
@@ -863,13 +899,13 @@ export default function SettingsScreen() {
       setExportDataString(JSON.stringify(exportPayload, null, 2));
       setShowExportModal(true);
     } catch (err: any) {
-      Alert.alert("Export Error", "Could not compile health records: " + err.message);
+      showToast("Export Error", "Could not compile health records: " + err.message, "error");
     }
   };
 
   // Clear Offline Temporary Cache
   const handleClearCache = async () => {
-    Alert.alert(
+    showAlert(
       "Clear Temporary Cache",
       "This clears temporary web assets and transient query caches. Your master health database records in SQLite will remain completely intact.",
       [
@@ -879,7 +915,7 @@ export default function SettingsScreen() {
           style: "destructive",
           onPress: async () => {
             qc.clear();
-            Alert.alert("Cache Cleared", "Temporary cache reset successfully.");
+            showToast("Cache Cleared", "Temporary cache reset successfully.", "success");
           }
         }
       ]
@@ -888,7 +924,7 @@ export default function SettingsScreen() {
 
   // Re-run Onboarding Setup Wizard
   const handleRerunSetup = async () => {
-    Alert.alert(
+    showAlert(
       "Re-run Setup Wizard",
       "Would you like to restart the initial 4-step onboarding diagnostic?",
       [
@@ -911,7 +947,7 @@ export default function SettingsScreen() {
 
   // Logout Session
   const handleLogout = async () => {
-    Alert.alert(
+    showAlert(
       "Sign Out",
       "Are you sure you want to log out of your Lumen OS bio-intelligence profile?",
       [
@@ -942,6 +978,7 @@ export default function SettingsScreen() {
 
   return (
     <View style={styles.container}>
+      <AmbientAtmosphere variant="dashboard" />
       {/* Top Professional Header Bar */}
       <View style={styles.topBar}>
         <View style={styles.brandGroup}>
@@ -1059,7 +1096,7 @@ export default function SettingsScreen() {
             style={[styles.segmentBtn, activeSection === "targets" && styles.segmentBtnActive]}
             onPress={() => setActiveSection("targets")}
           >
-            <Sliders size={14} color={activeSection === "targets" ? "#10b981" : "#64748b"} />
+            <Sliders size={14} color={activeSection === "targets" ? "#050b08" : "#94a3b8"} />
             <Text style={[styles.segmentBtnText, activeSection === "targets" && styles.segmentBtnTextActive]}>
               Bio-Targets
             </Text>
@@ -1069,12 +1106,12 @@ export default function SettingsScreen() {
             style={[styles.segmentBtn, activeSection === "notifications" && styles.segmentBtnActive]}
             onPress={() => setActiveSection("notifications")}
           >
-            <Bell size={14} color={activeSection === "notifications" ? "#10b981" : "#64748b"} />
+            <Bell size={14} color={activeSection === "notifications" ? "#050b08" : "#94a3b8"} />
             <Text style={[styles.segmentBtnText, activeSection === "notifications" && styles.segmentBtnTextActive]}>
               Proactive Alerts
             </Text>
             {notificationPrefs.masterEnabled && notifOsGranted && (
-              <View style={styles.segmentActiveDot} />
+              <View style={[styles.segmentActiveDot, activeSection === "notifications" && { backgroundColor: "#050b08" }]} />
             )}
           </Pressable>
 
@@ -1082,7 +1119,7 @@ export default function SettingsScreen() {
             style={[styles.segmentBtn, activeSection === "hardware" && styles.segmentBtnActive]}
             onPress={() => setActiveSection("hardware")}
           >
-            <Cpu size={14} color={activeSection === "hardware" ? "#10b981" : "#64748b"} />
+            <Cpu size={14} color={activeSection === "hardware" ? "#050b08" : "#94a3b8"} />
             <Text style={[styles.segmentBtnText, activeSection === "hardware" && styles.segmentBtnTextActive]}>
               Hardware & Sensors
             </Text>
@@ -1092,7 +1129,7 @@ export default function SettingsScreen() {
             style={[styles.segmentBtn, activeSection === "permissions" && styles.segmentBtnActive]}
             onPress={() => setActiveSection("permissions")}
           >
-            <ShieldCheck size={14} color={activeSection === "permissions" ? "#10b981" : "#64748b"} />
+            <ShieldCheck size={14} color={activeSection === "permissions" ? "#050b08" : "#94a3b8"} />
             <Text style={[styles.segmentBtnText, activeSection === "permissions" && styles.segmentBtnTextActive]}>
               OS Permissions
             </Text>
@@ -1102,7 +1139,7 @@ export default function SettingsScreen() {
             style={[styles.segmentBtn, activeSection === "coach" && styles.segmentBtnActive]}
             onPress={() => setActiveSection("coach")}
           >
-            <Sparkles size={14} color={activeSection === "coach" ? "#10b981" : "#64748b"} />
+            <Sparkles size={14} color={activeSection === "coach" ? "#050b08" : "#94a3b8"} />
             <Text style={[styles.segmentBtnText, activeSection === "coach" && styles.segmentBtnTextActive]}>
               AI & Units
             </Text>
@@ -1112,7 +1149,7 @@ export default function SettingsScreen() {
             style={[styles.segmentBtn, activeSection === "data" && styles.segmentBtnActive]}
             onPress={() => setActiveSection("data")}
           >
-            <Layers size={14} color={activeSection === "data" ? "#10b981" : "#64748b"} />
+            <Layers size={14} color={activeSection === "data" ? "#050b08" : "#94a3b8"} />
             <Text style={[styles.segmentBtnText, activeSection === "data" && styles.segmentBtnTextActive]}>
               Data & About
             </Text>
@@ -1149,7 +1186,7 @@ export default function SettingsScreen() {
                       onPress={() => toggleCondition(m.id as ClinicalConditionId)}
                     >
                       <View style={styles.modeCardTop}>
-                        <Text style={{ fontSize: 20 }}>{m.icon}</Text>
+                        {renderHealthModeIcon(m.id, m.accent)}
                         {isSelected && (
                           <View style={[styles.modeSelectedBadge, { backgroundColor: m.accent }]}>
                             <Check size={10} color="#050b08" strokeWidth={3} />
@@ -1551,42 +1588,48 @@ export default function SettingsScreen() {
                     onPress={() => handleSendTestAlert("lumen_alerts")}
                     disabled={isSendingTest}
                   >
-                    <Text style={styles.testBtnText}>⚡ Critical Alert</Text>
+                    <Zap size={12} color="#fbbf24" />
+                    <Text style={styles.testBtnText}>Critical Alert</Text>
                   </Pressable>
                   <Pressable 
                     style={styles.testBtn} 
                     onPress={() => handleSendTestAlert("lumen_hydration")}
                     disabled={isSendingTest}
                   >
-                    <Text style={styles.testBtnText}>💧 Hydration</Text>
+                    <Droplets size={12} color="#38bdf8" />
+                    <Text style={styles.testBtnText}>Hydration</Text>
                   </Pressable>
                   <Pressable 
                     style={styles.testBtn} 
                     onPress={() => handleSendTestAlert("lumen_movement")}
                     disabled={isSendingTest}
                   >
-                    <Text style={styles.testBtnText}>🏃 Movement</Text>
+                    <Footprints size={12} color="#34d399" />
+                    <Text style={styles.testBtnText}>Movement</Text>
                   </Pressable>
                   <Pressable 
                     style={styles.testBtn} 
                     onPress={() => handleSendTestAlert("lumen_briefing")}
                     disabled={isSendingTest}
                   >
-                    <Text style={styles.testBtnText}>🌅 Morning</Text>
+                    <Sun size={12} color="#fbbf24" />
+                    <Text style={styles.testBtnText}>Morning</Text>
                   </Pressable>
                   <Pressable 
                     style={styles.testBtn} 
                     onPress={() => handleSendTestAlert("lumen_screentime")}
                     disabled={isSendingTest}
                   >
-                    <Text style={styles.testBtnText}>📱 Screen Limit</Text>
+                    <Smartphone size={12} color="#a78bfa" />
+                    <Text style={styles.testBtnText}>Screen Limit</Text>
                   </Pressable>
                   <Pressable 
                     style={styles.testBtn} 
                     onPress={() => handleSendTestAlert("lumen_nutrition")}
                     disabled={isSendingTest}
                   >
-                    <Text style={styles.testBtnText}>🥗 Meal Prompt</Text>
+                    <Utensils size={12} color="#fb923c" />
+                    <Text style={styles.testBtnText}>Meal Prompt</Text>
                   </Pressable>
                 </View>
 
@@ -1784,7 +1827,7 @@ export default function SettingsScreen() {
                 style={styles.actionBtnRow} 
                 onPress={async () => {
                   await syncNotificationSchedules(notificationPrefs);
-                  Alert.alert("Alarms Synchronized", "All proactive notification alarms have been re-armed with the Android AlarmManager.");
+                  showToast("Alarms Synchronized", "Proactive alarms re-armed with Android AlarmManager.", "success");
                 }}
               >
                 <View style={styles.actionIcon}>
@@ -2347,7 +2390,9 @@ export default function SettingsScreen() {
                       style={[styles.personaCard, isSelected && styles.personaCardSelected]}
                       onPress={() => setCoachPersona(p.id as any)}
                     >
-                      <Text style={{ fontSize: 24, marginRight: 12 }}>{p.icon}</Text>
+                      <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: "rgba(255, 255, 255, 0.05)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.08)", alignItems: "center", justifyContent: "center", marginRight: 12 }}>
+                        {renderPersonaIcon(p.id)}
+                      </View>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.personaTitle, isSelected && { color: "#10b981" }]}>
                           {p.title}
@@ -2538,7 +2583,7 @@ export default function SettingsScreen() {
               </View>
               <View style={styles.diagRow}>
                 <Text style={styles.diagLabel}>Platform Shell</Text>
-                <Text style={styles.diagVal}>Android Native (Capacitor 6.2 + Expo 52)</Text>
+                <Text style={styles.diagVal}>Android Native (Capacitor + Expo 55)</Text>
               </View>
               <View style={styles.diagRow}>
                 <Text style={styles.diagLabel}>Cloud Backend Endpoint</Text>
@@ -2546,7 +2591,7 @@ export default function SettingsScreen() {
               </View>
               <View style={styles.diagRow}>
                 <Text style={styles.diagLabel}>AI Intelligence Engine</Text>
-                <Text style={styles.diagVal}>GPT-4o-mini & Claude 3.5 Sonnet</Text>
+                <Text style={styles.diagVal}>Google Gemini Flash & Local Telemetry</Text>
               </View>
               <View style={[styles.diagRow, { borderBottomWidth: 0 }]}>
                 <Text style={styles.diagLabel}>Local Encryption</Text>
@@ -2609,7 +2654,7 @@ export default function SettingsScreen() {
             <Pressable
               style={styles.modalActionBtn}
               onPress={() => {
-                Alert.alert("Success", "Health archive compiled. You can export or share this record with your physician.");
+                showToast("Archive Ready", "Health archive compiled for physician review.", "success");
                 setShowExportModal(false);
               }}
             >
@@ -2756,8 +2801,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 16,
-    paddingBottom: 48,
+    paddingBottom: 112,
     gap: 16,
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
   },
 
   // Hero Bio-Identity Card (Frosted Light-Sage Card)
@@ -2805,7 +2853,7 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     backgroundColor: THEME.colors.accentGreen,
     borderWidth: 2,
-    borderColor: "#ffffff",
+    borderColor: "#050b08",
   },
   tierBadgeRow: {
     flexDirection: "row",
@@ -2841,7 +2889,7 @@ const styles = StyleSheet.create({
   encryptionBadgeText: {
     fontSize: 9,
     fontWeight: "700",
-    color: "#2563eb",
+    color: "#60a5fa",
     letterSpacing: 0.3,
   },
   profileDisplayName: {
@@ -2872,10 +2920,10 @@ const styles = StyleSheet.create({
   bioMetaCell: {
     alignItems: "center",
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     paddingVertical: 10,
     paddingHorizontal: 6,
     ...THEME.shadows.cardLight,
@@ -2898,7 +2946,7 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: "rgba(200, 218, 210, 0.4)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     marginVertical: 12,
   },
 
@@ -2915,9 +2963,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 14,
-    backgroundColor: "rgba(232, 241, 237, 0.15)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   segmentBtnActive: {
     backgroundColor: THEME.colors.accentTeal,
@@ -2929,7 +2977,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.textOnDarkSecondary,
   },
   segmentBtnTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
     fontWeight: "800",
   },
 
@@ -2979,9 +3027,9 @@ const styles = StyleSheet.create({
   },
   modeCard: {
     width: "48.5%",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1.5,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 16,
     padding: 12,
     position: "relative",
@@ -3022,9 +3070,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   textInput: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.78)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -3043,9 +3091,9 @@ const styles = StyleSheet.create({
 
   // Target Input Cells
   targetInputCell: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 14,
     padding: 12,
   },
@@ -3081,15 +3129,15 @@ const styles = StyleSheet.create({
   primaryActionBtnText: {
     fontSize: 14,
     fontWeight: "900",
-    color: "#ffffff",
+    color: "#050b08",
     letterSpacing: 0.3,
   },
 
   // Status Cards & Hardware Items
   statusPillCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 16,
     padding: 12,
     gap: 10,
@@ -3125,7 +3173,7 @@ const styles = StyleSheet.create({
   hardwareActionBtnText: {
     fontSize: 11,
     fontWeight: "800",
-    color: "#ffffff",
+    color: "#050b08",
   },
   infoBulletRow: {
     flexDirection: "row",
@@ -3147,7 +3195,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.35)",
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
   },
   settingToggleTitle: {
     fontSize: 13,
@@ -3163,9 +3211,9 @@ const styles = StyleSheet.create({
 
   // Secondary Action Button (Outline)
   secondaryActionBtn: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 14,
@@ -3176,7 +3224,7 @@ const styles = StyleSheet.create({
   secondaryActionBtnText: {
     fontSize: 12,
     fontWeight: "800",
-    color: THEME.colors.accentTeal,
+    color: "#34d399",
     flex: 1,
   },
 
@@ -3187,7 +3235,7 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.35)",
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
   },
   permIconCircle: {
     width: 36,
@@ -3232,16 +3280,16 @@ const styles = StyleSheet.create({
   personaCard: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 14,
     padding: 12,
   },
   personaCardSelected: {
     borderColor: THEME.colors.accentGreen,
     borderWidth: 1.5,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(16, 185, 129, 0.1)",
   },
   personaTitle: {
     fontSize: 13,
@@ -3266,7 +3314,9 @@ const styles = StyleSheet.create({
   // Units Toggle Group
   unitToggleGroup: {
     flexDirection: "row",
-    backgroundColor: "rgba(232, 241, 237, 0.5)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 10,
     padding: 2,
   },
@@ -3284,7 +3334,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.cardTextSecondary,
   },
   unitToggleTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
   },
 
   // Database Records Grid
@@ -3294,10 +3344,10 @@ const styles = StyleSheet.create({
   },
   dbRecordCell: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     padding: 10,
     alignItems: "center",
   },
@@ -3355,18 +3405,19 @@ const styles = StyleSheet.create({
   // Modals
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(11, 22, 19, 0.8)",
+    backgroundColor: "rgba(2, 6, 4, 0.84)",
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
   },
   modalContent: {
-    backgroundColor: THEME.colors.drawerBg,
-    borderWidth: 1.5,
-    borderColor: "rgba(200, 218, 210, 0.3)",
+    backgroundColor: "#091410",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     borderRadius: 24,
     padding: 20,
     width: "100%",
+    maxWidth: 480,
     maxHeight: "85%",
   },
   modalHeader: {
@@ -3390,12 +3441,12 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   codeBox: {
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    backgroundColor: "rgba(6, 15, 12, 0.78)",
     borderRadius: 12,
     padding: 12,
     maxHeight: 260,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.15)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   codeText: {
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
@@ -3421,7 +3472,7 @@ const styles = StyleSheet.create({
   modalActionBtnText: {
     fontSize: 13,
     fontWeight: "900",
-    color: "#ffffff",
+    color: "#050b08",
   },
 
   // Proactive Notifications Styles
@@ -3460,9 +3511,9 @@ const styles = StyleSheet.create({
   },
   testAlertBox: {
     marginTop: 14,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 14,
     padding: 14,
   },
@@ -3484,9 +3535,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   testBtn: {
-    backgroundColor: "rgba(232, 241, 237, 0.6)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: 8,
     paddingVertical: 6,
     paddingHorizontal: 10,
@@ -3652,10 +3706,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   geminiKeyInput: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.78)",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     color: THEME.colors.cardTextPrimary,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -3779,7 +3833,8 @@ const styles = StyleSheet.create({
     color: THEME.colors.textOnDarkSecondary,
     fontSize: 11,
     fontWeight: "600",
-    maxWidth: "50%",
+    flex: 1,
+    minWidth: 0,
   },
 
   // Clinical Sub-Drawer & Auto-Adjust Button Styles
@@ -3852,7 +3907,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#d4f933",
+    backgroundColor: "#10b981",
     paddingVertical: 12,
     paddingHorizontal: 16,
     borderRadius: 14,

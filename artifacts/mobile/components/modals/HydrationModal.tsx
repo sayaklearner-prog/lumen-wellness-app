@@ -7,26 +7,28 @@ import {
   Pressable,
   ScrollView,
   Platform,
-  Alert,
 } from "react-native";
+import * as Haptics from "expo-haptics";
 import {
   Droplet,
   X,
-  Sparkles,
   Bell,
   Zap,
   Sliders,
   Clock,
   Trash2,
   Info,
+  Coffee,
+  ChevronRight,
+  Sparkles,
 } from "lucide-react-native";
 import THEME from "@/constants/theme";
 import { HydrationState } from "@/services/hydrationService";
+import { showToast } from "@/services/appFeedback";
 
 const triggerHaptic = (style?: string) => {
   if (Platform.OS === "web") return;
   try {
-    const Haptics = require("expo-haptics");
     if (style === "success") {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } else {
@@ -34,6 +36,16 @@ const triggerHaptic = (style?: string) => {
     }
   } catch {}
 };
+
+function renderBeverageIcon(bevId: string, color: string, size = 16) {
+  if (bevId === "coffee" || bevId === "tea" || bevId === "matcha") {
+    return <Coffee size={size} color={color} />;
+  }
+  if (bevId === "electrolyte" || bevId === "sports") {
+    return <Zap size={size} color={color} />;
+  }
+  return <Droplet size={size} color={color} />;
+}
 
 export interface HydrationModalProps {
   visible: boolean;
@@ -78,13 +90,17 @@ export const HydrationModal = memo(function HydrationModal({
       onRequestClose={onClose}
     >
       <View style={styles.modalBackdrop}>
+        <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
         <View style={[styles.modalPanel, { maxHeight: "90%" }]}>
+          <View style={styles.specularRim} pointerEvents="none" />
+          <View style={styles.grabberBar} />
+
           {/* Modal Header */}
           <View style={styles.modalHeader}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <View style={styles.hydrationHeaderIcon}>
-                  <Droplet size={18} color="#06b6d4" />
+                  <Droplet size={18} color="#38bdf8" />
                 </View>
                 <Text style={styles.modalTitle}>Cellular Hydration Hub</Text>
               </View>
@@ -98,8 +114,9 @@ export const HydrationModal = memo(function HydrationModal({
                 triggerHaptic();
                 onClose();
               }}
+              hitSlop={8}
             >
-              <X size={18} color="#0b1612" />
+              <X size={17} color="#94a3b8" />
             </Pressable>
           </View>
 
@@ -237,26 +254,30 @@ export const HydrationModal = memo(function HydrationModal({
                         : "Hydration Nudges: Disabled"}
                     </Text>
                   </View>
-                  <Text style={styles.hydrationQuickStripAction}>Adjust ➔</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    <Text style={styles.hydrationQuickStripAction}>Adjust</Text>
+                    <ChevronRight size={13} color="#38bdf8" />
+                  </View>
                 </Pressable>
 
                 {/* ACTIVE BEVERAGE TYPE SELECTOR */}
                 <View style={styles.hydrationSectionBox}>
                   <View style={styles.hydrationSectionHeader}>
-                    <Droplet size={14} color="#06b6d4" />
+                    <Droplet size={14} color="#38bdf8" />
                     <Text style={styles.hydrationSectionTitle}>Selected Beverage Type</Text>
                   </View>
                   <View style={styles.beverageChipsRow}>
                     {Object.values(hydrationBeverageTypes).map((bev: any) => {
                       const isSelected = selectedBeverage === bev.id;
+                      const chipColor = bev.color || "#38bdf8";
                       return (
                         <Pressable
                           key={bev.id}
                           style={[
                             styles.beverageChip,
                             isSelected && {
-                              borderColor: bev.color,
-                              backgroundColor: `${bev.color}1a`,
+                              borderColor: chipColor,
+                              backgroundColor: `${chipColor}1a`,
                             },
                           ]}
                           onPress={() => {
@@ -264,12 +285,14 @@ export const HydrationModal = memo(function HydrationModal({
                             setSelectedBeverage(bev.id);
                           }}
                         >
-                          <Text style={styles.beverageChipIcon}>{bev.icon}</Text>
-                          <View>
+                          <View style={[styles.bevIconWrap, { backgroundColor: `${chipColor}18` }]}>
+                            {renderBeverageIcon(bev.id, chipColor, 15)}
+                          </View>
+                          <View style={{ flex: 1 }}>
                             <Text
                               style={[
                                 styles.beverageChipName,
-                                isSelected && { color: bev.color, fontWeight: "800" },
+                                isSelected && { color: chipColor, fontWeight: "800" },
                               ]}
                             >
                               {bev.name}
@@ -291,30 +314,35 @@ export const HydrationModal = memo(function HydrationModal({
                     <Text style={styles.hydrationSectionTitle}>Quick Container Presets</Text>
                   </View>
                   <View style={styles.containerPresetsGrid}>
-                    {hydrationPresets.map((preset: any) => (
-                      <Pressable
-                        key={preset.id}
-                        style={styles.containerPresetCard}
-                        onPress={() => {
-                          logDrink(preset.amountMl, selectedBeverage);
-                        }}
-                      >
-                        <Text style={styles.presetIcon}>{preset.icon}</Text>
-                        <Text style={styles.presetLabel} numberOfLines={1}>
-                          {preset.label}
-                        </Text>
-                        <View
-                          style={[
-                            styles.presetBadge,
-                            { backgroundColor: `${preset.color}20`, borderColor: `${preset.color}40` },
-                          ]}
+                    {hydrationPresets.map((preset: any) => {
+                      const color = preset.color || "#38bdf8";
+                      return (
+                        <Pressable
+                          key={preset.id}
+                          style={styles.containerPresetCard}
+                          onPress={() => {
+                            logDrink(preset.amountMl, selectedBeverage);
+                          }}
                         >
-                          <Text style={[styles.presetBadgeText, { color: preset.color }]}>
-                            +{preset.amountMl} ml
+                          <View style={[styles.presetIconWrap, { backgroundColor: `${color}18` }]}>
+                            <Droplet size={15} color={color} />
+                          </View>
+                          <Text style={styles.presetLabel} numberOfLines={1}>
+                            {preset.label}
                           </Text>
-                        </View>
-                      </Pressable>
-                    ))}
+                          <View
+                            style={[
+                              styles.presetBadge,
+                              { backgroundColor: `${color}20`, borderColor: `${color}45` },
+                            ]}
+                          >
+                            <Text style={[styles.presetBadgeText, { color }]}>
+                              +{preset.amountMl} ml
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
                   </View>
                 </View>
 
@@ -417,7 +445,9 @@ export const HydrationModal = memo(function HydrationModal({
                         return (
                           <View key={entry.id} style={styles.hydrationEntryRow}>
                             <View style={styles.hydrationEntryLeft}>
-                              <Text style={styles.hydrationEntryIcon}>{bev.icon}</Text>
+                              <View style={[styles.bevIconWrap, { backgroundColor: `${bev.color || "#38bdf8"}18` }]}>
+                                {renderBeverageIcon(entry.beverageType || "water", bev.color || "#38bdf8", 14)}
+                              </View>
                               <View>
                                 <Text style={styles.hydrationEntryName}>{bev.name}</Text>
                                 <Text style={styles.hydrationEntryTime}>{timeStr}</Text>
@@ -546,16 +576,16 @@ export const HydrationModal = memo(function HydrationModal({
 
                       <View style={styles.hydrationStationFooter}>
                         <Text style={styles.hydrationStationSyncNotice}>
-                          ⚡ Synced with Android AlarmManager & Reminders
+                          Synced with Reminders &amp; System Notifications
                         </Text>
                         <Pressable
                           style={styles.hydrationStationTestBtn}
                           onPress={async () => {
                             await sendTestPrompt();
-                            Alert.alert("💧 Test Prompt Sent", "Check your phone notifications bar!");
+                            showToast("Test Prompt Sent", "Check your device notifications tray.", "info");
                           }}
                         >
-                          <Bell size={12} color="#0891b2" />
+                          <Bell size={12} color="#38bdf8" />
                           <Text style={styles.hydrationStationTestBtnText}>Test Nudge</Text>
                         </Pressable>
                       </View>
@@ -596,35 +626,35 @@ export const HydrationModal = memo(function HydrationModal({
                     level: "Level 1: Pale Straw / Lemon",
                     color: "#fef08a",
                     badge: "Optimal",
-                    badgeColor: "#047857",
+                    badgeColor: "#34d399",
                     description: "Ideal intracellular hydration equilibrium. Maintain normal sipping pace.",
                   },
                   {
                     level: "Level 2: Completely Clear",
-                    color: "#f8fafc",
+                    color: "#e2e8f0",
                     badge: "High Hydration",
-                    badgeColor: "#0891b2",
+                    badgeColor: "#38bdf8",
                     description: "High fluid volume. Supplement with electrolytes to prevent sodium flushing.",
                   },
                   {
                     level: "Level 3: Light Golden Yellow",
                     color: "#fde047",
                     badge: "Good",
-                    badgeColor: "#4d7c0f",
+                    badgeColor: "#a3e635",
                     description: "Healthy range. Drink 1 glass (250 ml) within the next hour.",
                   },
                   {
                     level: "Level 4: Dark Amber / Honey",
                     color: "#eab308",
                     badge: "Dehydrated",
-                    badgeColor: "#b45309",
+                    badgeColor: "#fbbf24",
                     description: "Cellular deficit. Drink 500 ml immediately and reduce caffeine intake.",
                   },
                   {
                     level: "Level 5: Tea Brown / Dark Copper",
                     color: "#b45309",
                     badge: "Critical Deficit",
-                    badgeColor: "#b91c1c",
+                    badgeColor: "#f87171",
                     description: "Severe dehydration or high sweat loss. Rehydrate with electrolytes urgently.",
                   },
                 ].map((guide, gIdx) => (
@@ -665,10 +695,13 @@ export const HydrationModal = memo(function HydrationModal({
 const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.75)",
+    backgroundColor: "rgba(3, 9, 7, 0.84)",
     justifyContent: "flex-end",
+    alignItems: "center",
   },
   modalPanel: {
+    width: "100%",
+    maxWidth: 520,
     backgroundColor: THEME.colors.cardBgSolid,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
@@ -676,14 +709,31 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     borderColor: THEME.colors.cardBorder,
     paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: Platform.OS === "ios" ? 44 : 28,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === "ios" ? 38 : 26,
+    overflow: "hidden",
+  },
+  specularRim: {
+    position: "absolute",
+    top: 0,
+    left: 28,
+    right: 28,
+    height: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.18)",
+  },
+  grabberBar: {
+    alignSelf: "center",
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(148, 163, 184, 0.35)",
+    marginBottom: 14,
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 18,
+    marginBottom: 16,
   },
   modalTitle: {
     fontSize: 16,
@@ -698,27 +748,31 @@ const styles = StyleSheet.create({
   modalCloseBtn: {
     width: 32,
     height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(11, 22, 18, 0.08)",
+    borderRadius: 11,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(11, 22, 18, 0.12)",
+    borderColor: "rgba(255, 255, 255, 0.10)",
   },
   hydrationHeaderIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(8, 145, 178, 0.15)",
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: "rgba(56, 189, 248, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(56, 189, 248, 0.28)",
     alignItems: "center",
     justifyContent: "center",
   },
   hydrationTabsRow: {
     flexDirection: "row",
-    backgroundColor: "rgba(11, 22, 18, 0.06)",
-    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
+    borderRadius: 13,
     padding: 4,
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 4,
   },
   hydrationTabBtn: {
@@ -729,21 +783,20 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   hydrationTabBtnActive: {
-    backgroundColor: THEME.colors.accentTeal,
-    borderWidth: 1,
-    borderColor: THEME.colors.accentTeal,
+    backgroundColor: "#10b981",
   },
   hydrationTabBtnText: {
-    color: THEME.colors.cardTextSecondary,
+    color: "#94a3b8",
     fontSize: 12,
     fontWeight: "700",
   },
   hydrationTabBtnTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
+    fontWeight: "900",
   },
   reservoirHeroCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "rgba(6, 15, 12, 0.78)",
+    borderRadius: 22,
     padding: 16,
     borderWidth: 1,
     borderColor: THEME.colors.cardBorder,
@@ -811,23 +864,23 @@ const styles = StyleSheet.create({
     color: THEME.colors.cardTextSecondary,
   },
   reservoirGaugeTrack: {
-    height: 8,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    height: 7,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 4,
     overflow: "hidden",
   },
   reservoirGaugeFill: {
-    height: 8,
-    backgroundColor: "#0891b2",
+    height: 7,
+    backgroundColor: "#38bdf8",
     borderRadius: 4,
   },
   hydrationQuickStrip: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "rgba(8, 145, 178, 0.08)",
+    backgroundColor: "rgba(56, 189, 248, 0.09)",
     borderWidth: 1,
-    borderColor: "rgba(8, 145, 178, 0.2)",
+    borderColor: "rgba(56, 189, 248, 0.24)",
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -835,21 +888,21 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   hydrationQuickStripText: {
-    color: "#0891b2",
+    color: "#7dd3fc",
     fontSize: 12,
     fontWeight: "700",
   },
   hydrationQuickStripAction: {
-    color: "#0891b2",
-    fontSize: 11,
+    color: "#38bdf8",
+    fontSize: 11.5,
     fontWeight: "800",
   },
   hydrationSectionBox: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
+    borderRadius: 18,
     padding: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.07)",
   },
   hydrationSectionHeader: {
     flexDirection: "row",
@@ -872,15 +925,19 @@ const styles = StyleSheet.create({
     minWidth: "47%",
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    backgroundColor: "#ffffff",
+    gap: 9,
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     borderRadius: 12,
     padding: 10,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
-  beverageChipIcon: {
-    fontSize: 20,
+  bevIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
   },
   beverageChipName: {
     color: THEME.colors.cardTextPrimary,
@@ -899,16 +956,20 @@ const styles = StyleSheet.create({
   },
   containerPresetCard: {
     width: "31%",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     borderRadius: 14,
     padding: 10,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
-  presetIcon: {
-    fontSize: 24,
-    marginBottom: 4,
+  presetIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
   },
   presetLabel: {
     color: THEME.colors.cardTextPrimary,
@@ -942,16 +1003,16 @@ const styles = StyleSheet.create({
   cupMatrixItem: {
     width: "18%",
     aspectRatio: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   cupMatrixItemFilled: {
-    backgroundColor: "rgba(8, 145, 178, 0.15)",
-    borderColor: "rgba(8, 145, 178, 0.4)",
+    backgroundColor: "rgba(56, 189, 248, 0.14)",
+    borderColor: "rgba(56, 189, 248, 0.40)",
   },
   cupMatrixIndex: {
     color: THEME.colors.cardTextSecondary,
@@ -965,18 +1026,18 @@ const styles = StyleSheet.create({
   },
   customVolChip: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(245, 158, 11, 0.10)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(245, 158, 11, 0.28)",
     borderRadius: 10,
     paddingVertical: 8,
     alignItems: "center",
     justifyContent: "center",
   },
   customVolText: {
-    color: "#f59e0b",
+    color: "#fbbf24",
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "800",
   },
   hydrationEmptyBox: {
     padding: 16,
@@ -993,19 +1054,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     padding: 10,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   hydrationEntryLeft: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-  },
-  hydrationEntryIcon: {
-    fontSize: 18,
   },
   hydrationEntryName: {
     color: THEME.colors.cardTextPrimary,
@@ -1024,7 +1082,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   hydrationEntryAmount: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 13,
     fontWeight: "800",
   },
@@ -1032,18 +1090,17 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 8,
-    backgroundColor: "rgba(239, 68, 68, 0.1)",
+    backgroundColor: "rgba(239, 68, 68, 0.12)",
     alignItems: "center",
     justifyContent: "center",
   },
   hydrationStationCard: {
-    backgroundColor: THEME.colors.cardBg,
+    backgroundColor: "rgba(6, 15, 12, 0.78)",
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "rgba(8, 145, 178, 0.3)",
+    borderColor: "rgba(56, 189, 248, 0.25)",
     padding: 16,
     marginBottom: 6,
-    ...THEME.shadows.card,
   },
   hydrationStationHeader: {
     flexDirection: "row",
@@ -1052,8 +1109,8 @@ const styles = StyleSheet.create({
   hydrationStationIconBox: {
     width: 38,
     height: 38,
-    borderRadius: 19,
-    backgroundColor: "rgba(8, 145, 178, 0.12)",
+    borderRadius: 12,
+    backgroundColor: "rgba(56, 189, 248, 0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1084,12 +1141,12 @@ const styles = StyleSheet.create({
     width: 44,
     height: 24,
     borderRadius: 12,
-    backgroundColor: "#cbd5e1",
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
     padding: 2,
     justifyContent: "center",
   },
   togglePillActive: {
-    backgroundColor: "#0891b2",
+    backgroundColor: "#10b981",
   },
   toggleKnob: {
     width: 20,
@@ -1104,7 +1161,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "rgba(200, 218, 210, 0.4)",
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
   },
   hydrationStationLabel: {
     fontSize: 10,
@@ -1122,14 +1179,14 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.5)",
-    backgroundColor: "#ffffff",
+    borderColor: "rgba(255, 255, 255, 0.10)",
+    backgroundColor: "rgba(255, 255, 255, 0.04)",
     alignItems: "center",
     justifyContent: "center",
   },
   hydrationStationChipActive: {
-    backgroundColor: "#0891b2",
-    borderColor: "#0891b2",
+    backgroundColor: "#38bdf8",
+    borderColor: "#38bdf8",
   },
   hydrationStationChipText: {
     fontSize: 11,
@@ -1137,7 +1194,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.cardTextSecondary,
   },
   hydrationStationChipTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
     fontWeight: "900",
   },
   hydrationStationFooter: {
@@ -1145,8 +1202,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginTop: 12,
+    gap: 8,
   },
   hydrationStationSyncNotice: {
+    flex: 1,
     fontSize: 10,
     fontWeight: "600",
     color: THEME.colors.cardTextSecondary,
@@ -1155,9 +1214,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(8, 145, 178, 0.12)",
+    backgroundColor: "rgba(56, 189, 248, 0.12)",
     borderWidth: 1,
-    borderColor: "rgba(8, 145, 178, 0.3)",
+    borderColor: "rgba(56, 189, 248, 0.30)",
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 10,
@@ -1165,17 +1224,17 @@ const styles = StyleSheet.create({
   hydrationStationTestBtnText: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#0891b2",
+    color: "#7dd3fc",
   },
   roadmapIntroBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "rgba(8, 145, 178, 0.1)",
+    backgroundColor: "rgba(56, 189, 248, 0.10)",
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(8, 145, 178, 0.3)",
+    borderColor: "rgba(56, 189, 248, 0.25)",
     marginBottom: 4,
   },
   roadmapIntroText: {
@@ -1186,11 +1245,11 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   roadmapSlotCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
+    borderRadius: 18,
     padding: 14,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   roadmapSlotHeader: {
     flexDirection: "row",
@@ -1199,20 +1258,20 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   roadmapTime: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 12,
     fontWeight: "800",
   },
   roadmapMlBadge: {
-    backgroundColor: "rgba(8, 145, 178, 0.15)",
+    backgroundColor: "rgba(56, 189, 248, 0.14)",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "rgba(8, 145, 178, 0.3)",
+    borderColor: "rgba(56, 189, 248, 0.28)",
   },
   roadmapMlText: {
-    color: "#0891b2",
+    color: "#7dd3fc",
     fontSize: 11,
     fontWeight: "800",
   },
@@ -1228,11 +1287,11 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   urineGuideCard: {
-    backgroundColor: THEME.colors.cardBg,
-    borderRadius: 24,
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
+    borderRadius: 18,
     padding: 12,
     borderWidth: 1,
-    borderColor: THEME.colors.cardBorder,
+    borderColor: "rgba(255, 255, 255, 0.08)",
   },
   urineGuideTop: {
     flexDirection: "row",
@@ -1244,8 +1303,8 @@ const styles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.2)",
+    borderWidth: 1.5,
+    borderColor: "rgba(148, 163, 184, 0.45)",
   },
   urineGuideTitle: {
     color: THEME.colors.cardTextPrimary,

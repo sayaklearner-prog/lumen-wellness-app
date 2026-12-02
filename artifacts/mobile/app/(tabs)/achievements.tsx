@@ -8,8 +8,7 @@ import {
   Modal,
   Platform,
   RefreshControl,
-  Dimensions,
-  BackHandler,
+  useWindowDimensions,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import {
@@ -50,8 +49,7 @@ import {
 } from "@/services/achievements";
 import { registerBackHandler } from "@/services/backNavigation";
 import THEME from "@/constants/theme";
-
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
+import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 
 // Helper icon resolver
 function getAchievementIcon(iconName: string, size: number, color: string) {
@@ -103,31 +101,31 @@ function getAchievementIcon(iconName: string, size: number, color: string) {
   }
 }
 
-// Tier Styling Configurations
+// Tier Styling Configurations (Obsidian Dark-Glass Palette)
 const TIER_COLORS: Record<BadgeTier, { border: string; glow: string; text: string; bg: string }> = {
   bronze: {
-    border: "rgba(180, 83, 9, 0.45)",
-    glow: "rgba(180, 83, 9, 0.15)",
-    text: "#92400e",
-    bg: "rgba(180, 83, 9, 0.08)",
+    border: "rgba(251, 146, 60, 0.45)",
+    glow: "rgba(251, 146, 60, 0.14)",
+    text: "#fb923c",
+    bg: "rgba(180, 83, 9, 0.14)",
   },
   silver: {
-    border: "rgba(71, 85, 105, 0.4)",
-    glow: "rgba(71, 85, 105, 0.15)",
-    text: "#1e293b",
-    bg: "rgba(71, 85, 105, 0.08)",
+    border: "rgba(203, 213, 225, 0.35)",
+    glow: "rgba(148, 163, 184, 0.14)",
+    text: "#e2e8f0",
+    bg: "rgba(148, 163, 184, 0.09)",
   },
   gold: {
-    border: "rgba(180, 83, 9, 0.5)",
-    glow: "rgba(245, 158, 11, 0.2)",
-    text: "#b45309",
-    bg: "rgba(245, 158, 11, 0.12)",
+    border: "rgba(251, 191, 36, 0.48)",
+    glow: "rgba(245, 158, 11, 0.16)",
+    text: "#fbbf24",
+    bg: "rgba(245, 158, 11, 0.13)",
   },
   diamond: {
-    border: "rgba(2, 132, 199, 0.5)",
-    glow: "rgba(2, 132, 199, 0.2)",
-    text: "#0284c7",
-    bg: "rgba(2, 132, 199, 0.1)",
+    border: "rgba(56, 189, 248, 0.48)",
+    glow: "rgba(56, 189, 248, 0.16)",
+    text: "#38bdf8",
+    bg: "rgba(56, 189, 248, 0.12)",
   },
 };
 
@@ -147,6 +145,8 @@ const CATEGORIES: { key: string; label: string }[] = [
 
 export default function AchievementsScreen() {
   const router = useRouter();
+  const { width: windowWidth } = useWindowDimensions();
+  const badgeCardWidth = Math.max(140, (Math.min(windowWidth, 540) - 44) / 2);
 
   const [achievements, setAchievements] = useState<Achievement[]>([]);
   const [gamification, setGamification] = useState<GamificationProfile | null>(null);
@@ -214,6 +214,7 @@ export default function AchievementsScreen() {
 
   return (
     <View style={styles.container}>
+      <AmbientAtmosphere variant="dashboard" />
       {/* HEADER */}
       <View style={styles.header}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -355,37 +356,47 @@ export default function AchievementsScreen() {
         {/* 4. ACHIEVEMENTS CARDS GRID                                */}
         {/* ========================================================= */}
         <View style={styles.badgesGrid}>
-          {filteredAchievements.map((badge) => {
-            const tierStyle = TIER_COLORS[badge.tier];
-            const isUnlocked = badge.isUnlocked;
+          {filteredAchievements.length === 0 ? (
+            <View style={styles.emptyBadgesCard}>
+              <Trophy size={30} color="#64748b" />
+              <Text style={styles.emptyBadgesTitle}>No badges in this category yet</Text>
+              <Text style={styles.emptyBadgesSub}>
+                Keep logging daily workouts, nutrition, and sleep to unlock milestones here.
+              </Text>
+            </View>
+          ) : (
+            filteredAchievements.map((badge) => {
+              const tierStyle = TIER_COLORS[badge.tier];
+              const isUnlocked = badge.isUnlocked;
 
-            return (
-              <Pressable
-                key={badge.id}
-                style={[
-                  styles.badgeCard,
-                  { borderColor: isUnlocked ? tierStyle.border : "rgba(200, 218, 210, 0.6)" },
-                  isUnlocked && { backgroundColor: tierStyle.bg },
-                ]}
-                onPress={() => setSelectedBadge(badge)}
-              >
-                <View style={styles.cardHeaderRow}>
-                  {/* Badge Icon Box */}
-                  <View
-                    style={[
-                      styles.badgeIconBox,
-                      {
-                        backgroundColor: isUnlocked ? tierStyle.glow : "rgba(200, 218, 210, 0.25)",
-                        borderColor: isUnlocked ? tierStyle.border : "rgba(200, 218, 210, 0.5)",
-                      },
-                    ]}
-                  >
-                    {getAchievementIcon(
-                      badge.icon,
-                      24,
-                      isUnlocked ? tierStyle.text : "#334155"
-                    )}
-                  </View>
+              return (
+                <Pressable
+                  key={badge.id}
+                  style={[
+                    styles.badgeCard,
+                    { width: badgeCardWidth },
+                    { borderColor: isUnlocked ? tierStyle.border : "rgba(255, 255, 255, 0.08)" },
+                    isUnlocked && { backgroundColor: tierStyle.bg },
+                  ]}
+                  onPress={() => setSelectedBadge(badge)}
+                >
+                  <View style={styles.cardHeaderRow}>
+                    {/* Badge Icon Box */}
+                    <View
+                      style={[
+                        styles.badgeIconBox,
+                        {
+                          backgroundColor: isUnlocked ? tierStyle.glow : "rgba(255, 255, 255, 0.05)",
+                          borderColor: isUnlocked ? tierStyle.border : "rgba(255, 255, 255, 0.09)",
+                        },
+                      ]}
+                    >
+                      {getAchievementIcon(
+                        badge.icon,
+                        24,
+                        isUnlocked ? tierStyle.text : "#64748b"
+                      )}
+                    </View>
 
                   {/* Status Pill & Tier */}
                   <View style={{ alignItems: "flex-end", gap: 4 }}>
@@ -421,7 +432,7 @@ export default function AchievementsScreen() {
                     <Text style={[styles.cardProgressText, { flex: 1, marginRight: 6 }]} numberOfLines={1}>
                       {badge.currentValue.toLocaleString()} / {badge.target.toLocaleString()} {badge.unit}
                     </Text>
-                    <Text style={[styles.cardProgressPercent, isUnlocked && { color: "#047857" }]}>
+                    <Text style={[styles.cardProgressPercent, isUnlocked && { color: "#34d399" }]}>
                       {badge.progressPercent}%
                     </Text>
                   </View>
@@ -432,7 +443,7 @@ export default function AchievementsScreen() {
                         styles.cardFill,
                         {
                           width: `${badge.progressPercent}%`,
-                          backgroundColor: isUnlocked ? tierStyle.text : "#047857",
+                          backgroundColor: isUnlocked ? tierStyle.text : "#34d399",
                         },
                       ]}
                     />
@@ -442,7 +453,7 @@ export default function AchievementsScreen() {
                   <View style={styles.cardFooter}>
                     {isUnlocked ? (
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                        <CheckCircle2 size={13} color="#047857" />
+                        <CheckCircle2 size={13} color="#34d399" />
                         <Text style={styles.unlockedFooterText}>
                           {badge.unlockedAt
                             ? `Unlocked ${new Date(badge.unlockedAt).toLocaleDateString(undefined, {
@@ -454,7 +465,7 @@ export default function AchievementsScreen() {
                       </View>
                     ) : (
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                        <Lock size={12} color="#44695a" />
+                        <Lock size={12} color="#94a3b8" />
                         <Text style={styles.lockedFooterText}>In Progress</Text>
                       </View>
                     )}
@@ -462,7 +473,8 @@ export default function AchievementsScreen() {
                 </View>
               </Pressable>
             );
-          })}
+          })
+          )}
         </View>
       </ScrollView>
 
@@ -654,16 +666,16 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === "ios" ? 54 : 44,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.15)",
-    backgroundColor: THEME.colors.bgSolid,
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(5, 11, 8, 0.94)",
   },
   backBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "rgba(232, 241, 237, 0.12)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -689,7 +701,10 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 112,
+    width: "100%",
+    maxWidth: 540,
+    alignSelf: "center",
   },
 
   // Hero Gamification Card
@@ -874,13 +889,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: "rgba(232, 241, 237, 0.18)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   categoryChipActive: {
-    backgroundColor: "#ffffff",
-    borderColor: "#ffffff",
+    backgroundColor: "#10b981",
+    borderColor: "#10b981",
   },
   categoryChipText: {
     fontSize: 12,
@@ -888,7 +903,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.textOnDarkSecondary,
   },
   categoryChipTextActive: {
-    color: "#0b1612",
+    color: "#050b08",
     fontWeight: "800",
   },
 
@@ -899,8 +914,28 @@ const styles = StyleSheet.create({
     gap: 12,
     justifyContent: "space-between",
   },
+  emptyBadgesCard: {
+    width: "100%",
+    backgroundColor: THEME.colors.cardBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.cardBorder,
+    borderRadius: 20,
+    padding: 24,
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyBadgesTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: THEME.colors.cardTextPrimary,
+  },
+  emptyBadgesSub: {
+    fontSize: 12,
+    color: THEME.colors.cardTextSecondary,
+    textAlign: "center",
+    lineHeight: 17,
+  },
   badgeCard: {
-    width: (SCREEN_WIDTH - 44) / 2,
     backgroundColor: THEME.colors.cardBg,
     borderWidth: 1,
     borderColor: THEME.colors.cardBorder,
@@ -973,7 +1008,7 @@ const styles = StyleSheet.create({
   cardTrack: {
     height: 5,
     borderRadius: 2.5,
-    backgroundColor: "rgba(180, 205, 195, 0.45)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     overflow: "hidden",
   },
   cardFill: {
@@ -985,19 +1020,19 @@ const styles = StyleSheet.create({
   },
   unlockedFooterText: {
     fontSize: 10.5,
-    color: "#047857",
+    color: "#34d399",
     fontWeight: "700",
   },
   lockedFooterText: {
     fontSize: 10.5,
-    color: "#334155",
+    color: "#94a3b8",
     fontWeight: "700",
   },
 
   // Modal Detail Styles
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(11, 22, 19, 0.8)",
+    backgroundColor: "rgba(2, 6, 4, 0.84)",
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
@@ -1005,10 +1040,10 @@ const styles = StyleSheet.create({
   modalContent: {
     width: "100%",
     maxWidth: 400,
-    backgroundColor: THEME.colors.drawerBg,
+    backgroundColor: "#091410",
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
     padding: 20,
   },
   modalHeader: {
@@ -1044,9 +1079,9 @@ const styles = StyleSheet.create({
   },
   loreCard: {
     width: "100%",
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.15)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 14,
     padding: 12,
     marginVertical: 14,
@@ -1066,7 +1101,9 @@ const styles = StyleSheet.create({
   modalStatsRow: {
     flexDirection: "row",
     width: "100%",
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 12,
     padding: 10,
     justifyContent: "space-around",
@@ -1106,7 +1143,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.08)",
     padding: 10,
     borderRadius: 10,
     width: "100%",
@@ -1128,13 +1167,13 @@ const styles = StyleSheet.create({
   modalCloseBtnText: {
     fontSize: 14,
     fontWeight: "800",
-    color: "#ffffff",
+    color: "#050b08",
   },
 
   // Instant Celebration Overlay
   celebrationOverlay: {
     flex: 1,
-    backgroundColor: "rgba(11, 22, 19, 0.85)",
+    backgroundColor: "rgba(2, 6, 4, 0.88)",
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
@@ -1142,7 +1181,7 @@ const styles = StyleSheet.create({
   celebrationCard: {
     width: "100%",
     maxWidth: 380,
-    backgroundColor: THEME.colors.drawerBg,
+    backgroundColor: "#091410",
     borderRadius: 24,
     borderWidth: 1.5,
     borderColor: "rgba(249, 115, 22, 0.4)",
@@ -1225,6 +1264,6 @@ const styles = StyleSheet.create({
   celebrationConfirmText: {
     fontSize: 15,
     fontWeight: "900",
-    color: "#ffffff",
+    color: "#050b08",
   },
 });

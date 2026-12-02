@@ -8,9 +8,8 @@ import {
   Platform,
   Switch,
   TextInput,
-  Alert,
   Modal,
-  BackHandler,
+  KeyboardAvoidingView,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { storage } from "@/services/storage";
@@ -30,9 +29,12 @@ import {
   AlertCircle,
   Flame,
   Menu,
+  ChevronRight,
 } from "lucide-react-native";
 import { useSlideMenu } from "@/context/SlideMenuContext";
 import { registerBackHandler } from "@/services/backNavigation";
+import { showToast } from "@/services/appFeedback";
+import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 
 import { getAlarms, saveAlarm, deleteAlarm as deleteAlarmDb } from "@/services/db";
 import {
@@ -251,7 +253,7 @@ export default function RemindersScreen() {
     // High-priority native Android alarm notification
     sendLocalNotification({
       id: stringToAlarmId(reminder.id),
-      title: `⏰ ${reminder.title}`,
+      title: reminder.title,
       body: `Scheduled alarm for ${reminder.time} is ringing.`,
       channelId: "lumen_alarms",
       isAlarm: true,
@@ -298,7 +300,7 @@ export default function RemindersScreen() {
       snoozeNativeAlarm(stringToAlarmId(ringingAlarm.id), 5);
     }
     handleDismissAlarm();
-    Alert.alert("Alarm Snoozed ⏰", "We will ring again in 5 minutes.");
+    showToast("Alarm Snoozed", "We will ring again in 5 minutes.", "info");
   };
 
   // Test ring sound preview
@@ -340,13 +342,20 @@ export default function RemindersScreen() {
   // Add new reminder
   const handleAddReminder = () => {
     if (!newTitle.trim()) {
-      Alert.alert("Missing Title", "Please enter a reminder title.");
+      showToast("Missing Title", "Please enter a reminder title.", "warn");
       return;
     }
 
+    const timeMatch = newTime.trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    if (!timeMatch) {
+      showToast("Invalid Time", "Enter time in 24h HH:mm format (e.g. 07:30).", "warn");
+      return;
+    }
+    const normalizedTime = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+
     const newItem: AlarmReminder = {
       id: `rem-${Date.now()}`,
-      time: newTime.trim() || "08:00",
+      time: normalizedTime,
       title: newTitle.trim(),
       repeat: "MON, TUE, WED, THU, FRI, SAT, SUN",
       enabled: true,
@@ -358,11 +367,12 @@ export default function RemindersScreen() {
     saveRemindersToStorage(updated);
     setNewTitle("");
     setShowAddModal(false);
-    Alert.alert("Alarm Created! ⏰", `Armed for ${newItem.time} daily.`);
+    showToast("Alarm Created", `Armed for ${newItem.time} daily.`, "success");
   };
 
   return (
     <View style={styles.container}>
+      <AmbientAtmosphere variant="dashboard" />
       {/* Top Navbar */}
       <View style={styles.topBar}>
         <View style={styles.brandRow}>
@@ -417,7 +427,10 @@ export default function RemindersScreen() {
               <Text style={styles.testRingSub} numberOfLines={1} ellipsizeMode="tail">Tap to verify loud acoustic alarm ring and vibration</Text>
             </View>
           </View>
-          <Text style={styles.testRingBadge}>Test ➔</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+            <Text style={styles.testRingBadge}>Test</Text>
+            <ChevronRight size={14} color={THEME.colors.accentGreen} />
+          </View>
         </Pressable>
 
         {/* SMART HYDRATION SECTION CARD */}
@@ -509,10 +522,10 @@ export default function RemindersScreen() {
                   style={styles.hydrationTestBtn}
                   onPress={() => {
                     sendHydrationTest();
-                    Alert.alert("💧 Hydration Nudge Sent", "Check your notification tray!");
+                    showToast("Hydration Nudge Sent", "Check your notification tray.", "info");
                   }}
                 >
-                  <Bell size={12} color="#06b6d4" />
+                  <Bell size={12} color="#38bdf8" />
                   <Text style={styles.hydrationTestBtnText}>Test Nudge</Text>
                 </Pressable>
               </View>
@@ -527,7 +540,20 @@ export default function RemindersScreen() {
         </View>
 
         <View style={styles.listContainer}>
-          {reminders.map((rem) => (
+          {reminders.length === 0 ? (
+            <View style={styles.emptyAlarmsCard}>
+              <Bell size={28} color="#64748b" />
+              <Text style={styles.emptyAlarmsTitle}>No alarms scheduled yet</Text>
+              <Text style={styles.emptyAlarmsSub}>
+                Create a smart bio-alarm or morning hydration reminder to stay consistent.
+              </Text>
+              <Pressable style={styles.emptyAddBtn} onPress={() => setShowAddModal(true)}>
+                <Plus size={15} color="#050b08" />
+                <Text style={styles.emptyAddBtnText}>Add Alarm</Text>
+              </Pressable>
+            </View>
+          ) : (
+            reminders.map((rem) => (
             <View key={rem.id} style={[styles.alarmCard, !rem.enabled && styles.alarmCardDisabled]}>
               <View style={styles.alarmTopRow}>
                 <View style={styles.timeGroup}>
@@ -584,12 +610,13 @@ export default function RemindersScreen() {
                   </Pressable>
 
                   <Pressable style={styles.deleteBtn} onPress={() => handleDelete(rem.id)} accessibilityLabel="Delete reminder">
-                    <Trash2 size={16} color="#64748b" />
+                    <Trash2 size={16} color="#94a3b8" />
                   </Pressable>
                 </View>
               </View>
             </View>
-          ))}
+            ))
+          )}
         </View>
 
         {/* Back to Today */}
@@ -606,7 +633,7 @@ export default function RemindersScreen() {
               <Bell size={44} color="#10b981" />
             </View>
 
-            <Text style={styles.ringingTitle}>⏰ PHONE ALARM RINGING</Text>
+            <Text style={styles.ringingTitle}>PHONE ALARM RINGING</Text>
             <Text style={styles.ringingClock}>{ringingAlarm?.time}</Text>
             <Text style={styles.ringingReminderTitle}>{ringingAlarm?.title}</Text>
             <Text style={styles.ringingSub}>Continuous loud alarm tone & vibration active</Text>
@@ -626,8 +653,13 @@ export default function RemindersScreen() {
 
       {/* Add Alarm Modal */}
       <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={() => setShowAddModal(false)}>
-        <View style={styles.addModalOverlay}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={styles.addModalOverlay}
+        >
+          <Pressable style={{ flex: 1 }} onPress={() => setShowAddModal(false)} />
           <View style={styles.addModalCard}>
+            <View style={styles.modalGrabber} />
             <View style={styles.addModalHeader}>
               <Text style={styles.addModalTitle}>Set New Phone Alarm</Text>
               <Pressable onPress={() => setShowAddModal(false)}>
@@ -689,7 +721,7 @@ export default function RemindersScreen() {
               <Text style={styles.createAlarmBtnText}>Arm Alarm (Exact Native)</Text>
             </Pressable>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -699,17 +731,17 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: THEME.colors.bgSolid,
-    paddingTop: Platform.OS === "ios" ? 54 : 36,
   },
   topBar: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === "ios" ? 52 : 36,
+    paddingTop: Platform.OS === "ios" ? 52 : 38,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.15)",
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(5, 11, 8, 0.94)",
     maxWidth: "100%",
   },
   brandRow: {
@@ -724,9 +756,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 12,
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -779,16 +811,18 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   addBtnText: {
-    color: "#ffffff",
-    fontWeight: "bold",
+    color: "#050b08",
+    fontWeight: "800",
     fontSize: 12.5,
   },
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 16,
-    paddingBottom: 40,
+    paddingBottom: 112,
     gap: 16,
-    maxWidth: "100%",
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
   },
   heroBox: {
     flexDirection: "row",
@@ -927,7 +961,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "rgba(200, 218, 210, 0.25)",
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
   },
   hydrationConfigLabel: {
     fontSize: 10,
@@ -945,14 +979,14 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
-    backgroundColor: "rgba(232, 241, 237, 0.4)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     alignItems: "center",
     justifyContent: "center",
   },
   intervalChipActive: {
-    backgroundColor: "#06b6d4",
-    borderColor: "#06b6d4",
+    backgroundColor: "#38bdf8",
+    borderColor: "#38bdf8",
   },
   intervalChipText: {
     fontSize: 11,
@@ -960,7 +994,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.cardTextSecondary,
   },
   intervalChipTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
     fontWeight: "900",
   },
   hydrationTestRow: {
@@ -994,7 +1028,7 @@ const styles = StyleSheet.create({
   hydrationTestBtnText: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#06b6d4",
+    color: "#38bdf8",
   },
   // Section title & list
   sectionTitleRow: {
@@ -1011,6 +1045,41 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     gap: 12,
+  },
+  emptyAlarmsCard: {
+    backgroundColor: THEME.colors.cardBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.cardBorder,
+    borderRadius: 24,
+    padding: 24,
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyAlarmsTitle: {
+    color: THEME.colors.cardTextPrimary,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  emptyAlarmsSub: {
+    color: THEME.colors.cardTextSecondary,
+    fontSize: 12,
+    textAlign: "center",
+    lineHeight: 17,
+  },
+  emptyAddBtn: {
+    marginTop: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: THEME.colors.accentGreen,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  emptyAddBtnText: {
+    color: "#050b08",
+    fontSize: 13,
+    fontWeight: "800",
   },
   alarmCard: {
     backgroundColor: THEME.colors.cardBg,
@@ -1081,7 +1150,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "rgba(200, 218, 210, 0.4)",
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
     maxWidth: "100%",
   },
   cardRightActions: {
@@ -1107,7 +1176,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(232, 241, 237, 0.6)",
+    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 12,
@@ -1125,8 +1196,8 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.25)",
-    backgroundColor: "rgba(232, 241, 237, 0.08)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
   },
   backBtnText: {
     color: THEME.colors.textOnDarkSecondary,
@@ -1192,9 +1263,9 @@ const styles = StyleSheet.create({
   },
   snoozeBtn: {
     flex: 1,
-    backgroundColor: "rgba(232, 241, 237, 0.6)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.3)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
     paddingVertical: 14,
     borderRadius: 16,
     alignItems: "center",
@@ -1212,21 +1283,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   dismissBtnText: {
-    color: "#ffffff",
+    color: "#050b08",
     fontWeight: "bold",
     fontSize: 14,
   },
   addModalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(11, 22, 19, 0.7)",
+    backgroundColor: "rgba(2, 6, 4, 0.8)",
     justifyContent: "flex-end",
   },
   addModalCard: {
-    backgroundColor: THEME.colors.cardBg,
+    backgroundColor: "#091410",
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: "rgba(255, 255, 255, 0.12)",
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
     padding: 24,
+    paddingTop: 12,
     gap: 16,
+  },
+  modalGrabber: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    alignSelf: "center",
+    marginBottom: 4,
   },
   addModalHeader: {
     flexDirection: "row",
@@ -1248,9 +1331,9 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   addTextInput: {
-    backgroundColor: "rgba(232, 241, 237, 0.5)",
+    backgroundColor: "rgba(6, 15, 12, 0.78)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.3)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
     borderRadius: 14,
     paddingHorizontal: 16,
     paddingVertical: 12,
@@ -1288,7 +1371,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   createAlarmBtnText: {
-    color: "#ffffff",
+    color: "#050b08",
     fontSize: 15,
     fontWeight: "bold",
   },

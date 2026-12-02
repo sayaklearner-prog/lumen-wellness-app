@@ -8,10 +8,11 @@ import {
   Platform,
   TextInput,
   Modal,
-  Alert,
   Linking,
   Share,
 } from "react-native";
+import { showAlert, showToast } from "@/services/appFeedback";
+import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
 import { useRouter, useFocusEffect } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { FadeGlideView } from "@/components/motion/FadeGlideView";
@@ -416,13 +417,13 @@ export default function SafetyScreen() {
    */
   const handleCallNumber = async (phoneNumber: string, contactName?: string) => {
     if (!phoneNumber) {
-      Alert.alert("Invalid Number", "No phone number provided.");
+      showToast("Invalid Number", "No phone number provided.", "warn");
       return;
     }
 
     const cleanNumber = phoneNumber.replace(/[^0-9+*#]/g, "");
     if (!cleanNumber) {
-      Alert.alert("Invalid Number", "Phone number contains no dialable digits.");
+      showToast("Invalid Number", "Phone number contains no dialable digits.", "warn");
       return;
     }
 
@@ -435,7 +436,7 @@ export default function SafetyScreen() {
         await Linking.openURL(telUrl);
         setTimeout(() => setDialFeedback(null), 4000);
       } else {
-        Alert.alert(
+        showAlert(
           "Dialer Unavailable",
           `Unable to open phone app directly. Number extracted from Lumen: ${cleanNumber}`,
           [
@@ -454,7 +455,7 @@ export default function SafetyScreen() {
       try {
         await Linking.openURL(telUrl);
       } catch {
-        Alert.alert(
+        showAlert(
           "Phone Call Redirection",
           `Contact: ${contactName || "Emergency Number"}\nPhone: ${cleanNumber}\n\nNumber extracted from app.`,
           [{ text: "OK" }]
@@ -471,7 +472,7 @@ export default function SafetyScreen() {
   const handleSendSosSms = async () => {
     const recipientPhone = primaryContact?.phoneNumber || "911";
     const emergencyMessage = [
-      `🚨 EMERGENCY SOS from Lumen Health OS:`,
+      `EMERGENCY SOS from Lumen Health OS:`,
       `${profile?.name || "Patient"} requires immediate medical assistance!`,
       `Blood Type: ${medicalData.bloodType || "Unknown"} | Resuscitation: ${medicalData.codeStatus || "Full Code"}`,
       medicalData.allergies.length > 0 ? `Critical Allergies: ${medicalData.allergies.join(", ")}` : "Allergies: NKDA (None Known)",
@@ -499,7 +500,7 @@ export default function SafetyScreen() {
           message: emergencyMessage,
         });
       } catch {
-        Alert.alert("Emergency SOS Payload", emergencyMessage);
+        showAlert("Emergency SOS Payload", emergencyMessage);
       }
     }
   };
@@ -527,11 +528,11 @@ export default function SafetyScreen() {
   // Save Contact from Form
   const handleSaveContactForm = () => {
     if (!formName.trim()) {
-      Alert.alert("Missing Name", "Please enter the contact or organization name.");
+      showToast("Missing Name", "Please enter the contact or organization name.", "warn");
       return;
     }
     if (!formPhone.trim()) {
-      Alert.alert("Missing Phone", "Please enter a valid phone number.");
+      showToast("Missing Phone", "Please enter a valid phone number.", "warn");
       return;
     }
 
@@ -577,7 +578,7 @@ export default function SafetyScreen() {
 
   // Delete Contact
   const handleDeleteContact = (id: string) => {
-    Alert.alert(
+    showAlert(
       "Remove Emergency Contact",
       "Are you sure you want to remove this contact from your emergency protocol list?",
       [
@@ -659,6 +660,7 @@ export default function SafetyScreen() {
 
   return (
     <View style={styles.container}>
+      <AmbientAtmosphere variant="dashboard" />
       {/* ========================================================================= */}
       {/* TOP BAR & NAVIGATION */}
       {/* ========================================================================= */}
@@ -833,7 +835,7 @@ export default function SafetyScreen() {
               </View>
 
               <Pressable style={styles.addContactBtn} onPress={() => handleOpenContactModal()}>
-                <Plus size={14} color="#ffffff" strokeWidth={3} />
+                <Plus size={14} color="#050b08" strokeWidth={3} />
                 <Text style={styles.addContactBtnText} numberOfLines={1}>Add Contact</Text>
               </Pressable>
             </View>
@@ -1587,7 +1589,10 @@ export default function SafetyScreen() {
 
               {/* Allergies Alert */}
               <View style={styles.modalAlertBox}>
-                <Text style={styles.modalAlertBoxLabel}>⚠️ ALLERGIES & CONTRAINDICATIONS</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                  <AlertTriangle size={13} color="#ef4444" />
+                  <Text style={styles.modalAlertBoxLabel}>ALLERGIES & CONTRAINDICATIONS</Text>
+                </View>
                 <Text style={styles.modalAlertBoxVal}>
                   {medicalData.allergies.length > 0 ? medicalData.allergies.join(", ") : "No known allergies"}
                 </Text>
@@ -1803,8 +1808,11 @@ const styles = StyleSheet.create({
 
   scrollContent: {
     padding: 20,
-    paddingBottom: 110,
+    paddingBottom: 112,
     gap: 16,
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
   },
 
   urgentAlertCard: {
@@ -1928,7 +1936,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   addContactBtnText: {
-    color: "#ffffff",
+    color: "#050b08",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -2546,7 +2554,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   modalCard: {
-    backgroundColor: "#0d1813",
+    backgroundColor: "#091410",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     maxHeight: "90%",

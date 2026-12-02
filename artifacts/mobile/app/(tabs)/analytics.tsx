@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -39,9 +39,13 @@ import {
   Activity,
   Layers,
   Compass,
+  Menu,
+  Sun,
 } from "lucide-react-native";
 import { useGetProfile } from "@workspace/api-client-react";
 import THEME from "@/constants/theme";
+import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
+import { useSlideMenu } from "@/context/SlideMenuContext";
 import {
   MonthlyHealthSummary,
   ThreePillarAiInsights,
@@ -75,18 +79,40 @@ import {
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-const HORIZON_TABS: { id: AnalyticsHorizon; label: string; icon: string }[] = [
-  { id: "daily", label: "Day Inspector", icon: "☀️" },
-  { id: "7day", label: "7-Day Trend", icon: "📈" },
-  { id: "30day", label: "30-Day Calendar", icon: "🗓️" },
-  { id: "90day", label: "90-Day Projection", icon: "🔬" },
+const HORIZON_TABS: { id: AnalyticsHorizon; label: string }[] = [
+  { id: "daily", label: "Day Inspector" },
+  { id: "7day", label: "7-Day Trend" },
+  { id: "30day", label: "30-Day Calendar" },
+  { id: "90day", label: "90-Day Projection" },
 ];
+
+function renderHorizonIcon(id: AnalyticsHorizon, active: boolean) {
+  const color = active ? "#34d399" : "#94a3b8";
+  switch (id) {
+    case "daily":
+      return <Sun size={13} color={color} />;
+    case "7day":
+      return <TrendingUp size={13} color={color} />;
+    case "30day":
+      return <CalendarIcon size={13} color={color} />;
+    case "90day":
+      return <Sparkles size={13} color={color} />;
+  }
+}
 
 export default function AnalyticsScreen() {
   const router = useRouter();
+  const { openLeftMenu } = useSlideMenu();
   const today = new Date();
   const todayKey = formatDateKey(today);
   const { data: profile } = useGetProfile();
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach(clearTimeout);
+    };
+  }, []);
 
   // Multi-Horizon View State: "daily" | "7day" | "30day" | "90day"
   const [selectedHorizon, setSelectedHorizon] = useState<AnalyticsHorizon>("daily");
@@ -261,7 +287,7 @@ export default function AnalyticsScreen() {
         message: brief,
       });
       setExportToast("Physician Consultation Brief Generated & Shared!");
-      setTimeout(() => setExportToast(null), 4000);
+      timersRef.current.push(setTimeout(() => setExportToast(null), 4000));
     } catch (err) {
       console.warn("Share failed:", err);
     }
@@ -317,11 +343,11 @@ export default function AnalyticsScreen() {
     try {
       setAlertFeedback("Evaluating Morning Briefing health delta...");
       await checkDailyHealthScoreNotification();
-      setAlertFeedback("✅ Briefing evaluation complete. Notification dispatched!");
-      setTimeout(() => setAlertFeedback(null), 5000);
+      setAlertFeedback("Briefing evaluation complete. Notification dispatched.");
+      timersRef.current.push(setTimeout(() => setAlertFeedback(null), 5000));
     } catch {
       setAlertFeedback("Briefing check complete.");
-      setTimeout(() => setAlertFeedback(null), 3000);
+      timersRef.current.push(setTimeout(() => setAlertFeedback(null), 3000));
     }
   };
 
@@ -380,16 +406,26 @@ export default function AnalyticsScreen() {
 
   return (
     <View style={styles.container}>
+      <AmbientAtmosphere variant="dashboard" />
       {/* Top Header */}
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
-            <Text style={styles.headerSub} numberOfLines={1}>
-              HEALTH OS PLATFORM
-            </Text>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              Clinical Biometrics
-            </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0, marginRight: 8 }}>
+            <Pressable
+              onPress={openLeftMenu}
+              style={styles.menuBtn}
+              accessibilityLabel="Open Navigation Menu"
+            >
+              <Menu size={18} color="#f8fafc" />
+            </Pressable>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.headerSub} numberOfLines={1}>
+                HEALTH OS PLATFORM
+              </Text>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                Clinical Biometrics
+              </Text>
+            </View>
           </View>
 
           <View style={{ flexDirection: "row", gap: 6 }}>
@@ -440,7 +476,7 @@ export default function AnalyticsScreen() {
                 setSelectedHorizon(tab.id);
               }}
             >
-              <Text style={styles.horizonIcon}>{tab.icon}</Text>
+              {renderHorizonIcon(tab.id, selectedHorizon === tab.id)}
               <Text
                 style={[
                   styles.horizonText,
@@ -500,7 +536,7 @@ export default function AnalyticsScreen() {
             <View style={styles.tirMetricItem}>
               <Text style={styles.tirMetricLabel}>Mean Glucose</Text>
               <Text style={styles.tirMetricVal}>
-                {tirMetrics.meanGlucoseMgDl > 0 ? `${tirMetrics.meanGlucoseMgDl} mg/dL` : "105 mg/dL"}
+                {tirMetrics.meanGlucoseMgDl > 0 ? `${tirMetrics.meanGlucoseMgDl} mg/dL` : "—"}
               </Text>
             </View>
 
@@ -509,7 +545,7 @@ export default function AnalyticsScreen() {
             <View style={styles.tirMetricItem}>
               <Text style={styles.tirMetricLabel}>Blood Pressure</Text>
               <Text style={[styles.tirMetricVal, { color: "#38bdf8" }]}>
-                {bpMetrics.latestSystolic ? `${bpMetrics.latestSystolic}/${bpMetrics.latestDiastolic}` : "120/80"}
+                {bpMetrics.latestSystolic ? `${bpMetrics.latestSystolic}/${bpMetrics.latestDiastolic}` : "—"}
               </Text>
             </View>
           </View>
@@ -546,11 +582,11 @@ export default function AnalyticsScreen() {
                 </View>
                 <View style={styles.sevenDayStatTile}>
                   <Text style={styles.sevenDayStatLabel}>Mean Sleep</Text>
-                  <Text style={[styles.sevenDayStatVal, { color: "#4338ca" }]}>{sevenDaySummary.avgSleepHours}h</Text>
+                  <Text style={[styles.sevenDayStatVal, { color: "#a5b4fc" }]}>{sevenDaySummary.avgSleepHours}h</Text>
                 </View>
                 <View style={styles.sevenDayStatTile}>
                   <Text style={styles.sevenDayStatLabel}>Hydration</Text>
-                  <Text style={[styles.sevenDayStatVal, { color: "#0284c7" }]}>{sevenDaySummary.avgHydrationMl} ml</Text>
+                  <Text style={[styles.sevenDayStatVal, { color: "#38bdf8" }]}>{sevenDaySummary.avgHydrationMl} ml</Text>
                 </View>
               </View>
             </View>
@@ -619,7 +655,7 @@ export default function AnalyticsScreen() {
                     ]}
                   >
                     {monthlySummary.monthOverMonthDeltaPercent >= 0 ? (
-                      <ArrowUpRight size={12} color="#047857" />
+                      <ArrowUpRight size={12} color="#34d399" />
                     ) : (
                       <ArrowDownRight size={12} color="#dc2626" />
                     )}
@@ -655,7 +691,7 @@ export default function AnalyticsScreen() {
               {/* Monthly Aggregates 4-Column Bar */}
               <View style={styles.monthlyMetricsGrid}>
                 <View style={styles.metricItem}>
-                  <Footprints size={14} color="#047857" />
+                  <Footprints size={14} color="#34d399" />
                   <Text style={styles.metricValue} numberOfLines={1}>
                     {monthlySummary && monthlySummary.totalSteps > 0
                       ? (monthlySummary.totalSteps / 1000).toFixed(1) + "k"
@@ -667,7 +703,7 @@ export default function AnalyticsScreen() {
                 <View style={styles.metricDivider} />
 
                 <View style={styles.metricItem}>
-                  <Flame size={14} color="#b45309" />
+                  <Flame size={14} color="#fbbf24" />
                   <Text style={styles.metricValue} numberOfLines={1}>
                     {monthlySummary && monthlySummary.totalActiveCalories > 0
                       ? Math.round(monthlySummary.totalActiveCalories).toLocaleString()
@@ -679,7 +715,7 @@ export default function AnalyticsScreen() {
                 <View style={styles.metricDivider} />
 
                 <View style={styles.metricItem}>
-                  <Moon size={14} color="#4338ca" />
+                  <Moon size={14} color="#a5b4fc" />
                   <Text style={styles.metricValue} numberOfLines={1}>
                     {monthlySummary && monthlySummary.averageSleepHours > 0
                       ? `${monthlySummary.averageSleepHours}h`
@@ -691,7 +727,7 @@ export default function AnalyticsScreen() {
                 <View style={styles.metricDivider} />
 
                 <View style={styles.metricItem}>
-                  <CheckCircle2 size={14} color="#047857" />
+                  <CheckCircle2 size={14} color="#34d399" />
                   <Text style={styles.metricValue} numberOfLines={1}>
                     {monthlySummary?.daysLoggedCount ?? 0}/{monthlySummary?.daysInMonth ?? daysInMonth}
                   </Text>
@@ -704,7 +740,7 @@ export default function AnalyticsScreen() {
             <View style={styles.calendarCard}>
               <View style={styles.calendarHeaderRow}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, marginRight: 8 }}>
-                  <CalendarIcon size={15} color="#047857" />
+                  <CalendarIcon size={15} color="#34d399" />
                   <Text style={styles.cardTitle} numberOfLines={1}>Daily Calendar</Text>
                 </View>
                 <Text style={styles.calendarTapHint} numberOfLines={1}>Tap day to inspect</Text>
@@ -732,10 +768,10 @@ export default function AnalyticsScreen() {
                   let scoreColor = "#6b7280";
                   let scoreBg = "rgba(107, 114, 128, 0.1)";
                   if (score >= 8.0) {
-                    scoreColor = "#047857";
+                    scoreColor = "#34d399";
                     scoreBg = "rgba(16, 185, 129, 0.18)";
                   } else if (score >= 6.0) {
-                    scoreColor = "#b45309";
+                    scoreColor = "#fbbf24";
                     scoreBg = "rgba(245, 158, 11, 0.18)";
                   } else if (score > 0) {
                     scoreColor = "#dc2626";
@@ -781,11 +817,11 @@ export default function AnalyticsScreen() {
 
               <View style={styles.calendarLegendRow}>
                 <View style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: "#047857" }]} />
+                  <View style={[styles.legendDot, { backgroundColor: "#34d399" }]} />
                   <Text style={styles.legendLabel}>Optimal (≥8.0)</Text>
                 </View>
                 <View style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: "#b45309" }]} />
+                  <View style={[styles.legendDot, { backgroundColor: "#fbbf24" }]} />
                   <Text style={styles.legendLabel}>Balanced (6.0 - 7.9)</Text>
                 </View>
                 <View style={styles.legendItem}>
@@ -878,9 +914,9 @@ export default function AnalyticsScreen() {
                     accessibilityLabel="Refresh Today's Snapshot"
                   >
                     {refreshing ? (
-                      <ActivityIndicator size="small" color="#047857" />
+                      <ActivityIndicator size="small" color="#34d399" />
                     ) : (
-                      <RefreshCw size={14} color="#047857" />
+                      <RefreshCw size={14} color="#34d399" />
                     )}
                   </Pressable>
                 )}
@@ -916,7 +952,7 @@ export default function AnalyticsScreen() {
                     ]}
                   >
                     {dayDelta >= 0 ? (
-                      <ArrowUpRight size={11} color="#047857" />
+                      <ArrowUpRight size={11} color="#34d399" />
                     ) : (
                       <ArrowDownRight size={11} color="#dc2626" />
                     )}
@@ -937,7 +973,7 @@ export default function AnalyticsScreen() {
               {(prevDayScore > 0 || currentDayScore > 0) && (
                 <View style={styles.dodShiftContainer}>
                   <View style={styles.dodShiftHeader}>
-                    <TrendingUp size={13} color="#047857" />
+                    <TrendingUp size={13} color="#34d399" />
                     <Text style={styles.dodShiftTitle}>Day-on-Day Shift (vs Previous Day)</Text>
                   </View>
                   <View style={styles.dodShiftGrid}>
@@ -1000,7 +1036,7 @@ export default function AnalyticsScreen() {
                   <View style={styles.biometricCardTop}>
                     <View style={styles.biometricTitleRow}>
                       <View style={[styles.biometricIconBadge, { backgroundColor: "rgba(16, 185, 129, 0.15)" }]}>
-                        <Footprints size={15} color="#047857" />
+                        <Footprints size={15} color="#34d399" />
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.biometricCardTitle} numberOfLines={1}>Movement & Lipid Burn</Text>
@@ -1025,12 +1061,12 @@ export default function AnalyticsScreen() {
                     </View>
                     <View style={[styles.biometricStatItem, styles.fatBurnedHighlight]}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-                        <Flame size={11} color="#b45309" />
-                        <Text style={[styles.biometricStatLabel, { color: "#b45309", fontWeight: "800", marginBottom: 0 }]}>
+                        <Flame size={11} color="#fbbf24" />
+                        <Text style={[styles.biometricStatLabel, { color: "#fbbf24", fontWeight: "800", marginBottom: 0 }]}>
                           Fat Burned
                         </Text>
                       </View>
-                      <Text style={[styles.biometricStatValue, { color: "#b45309", fontWeight: "900" }]}>
+                      <Text style={[styles.biometricStatValue, { color: "#fbbf24", fontWeight: "900" }]}>
                         {currentFatBurned} g
                       </Text>
                     </View>
@@ -1042,14 +1078,14 @@ export default function AnalyticsScreen() {
                   <View style={styles.biometricCardTop}>
                     <View style={styles.biometricTitleRow}>
                       <View style={[styles.biometricIconBadge, { backgroundColor: "rgba(245, 158, 11, 0.15)" }]}>
-                        <Utensils size={15} color="#b45309" />
+                        <Utensils size={15} color="#fbbf24" />
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.biometricCardTitle} numberOfLines={1}>Nutrition & Macronutrients</Text>
                         <Text style={styles.biometricCardSub} numberOfLines={1}>Caloric balance, protein accretion & macros</Text>
                       </View>
                       <View style={[styles.biometricScorePill, { backgroundColor: "rgba(245, 158, 11, 0.15)" }]}>
-                        <Text style={[styles.biometricScorePillText, { color: "#b45309" }]}>
+                        <Text style={[styles.biometricScorePillText, { color: "#fbbf24" }]}>
                           {selectedRecord?.caloriesConsumed ? `${selectedRecord.caloriesConsumed} kcal` : "0 kcal"}
                         </Text>
                       </View>
@@ -1089,14 +1125,14 @@ export default function AnalyticsScreen() {
                   <View style={styles.biometricCardTop}>
                     <View style={styles.biometricTitleRow}>
                       <View style={[styles.biometricIconBadge, { backgroundColor: "rgba(99, 102, 241, 0.15)" }]}>
-                        <Moon size={15} color="#4338ca" />
+                        <Moon size={15} color="#a5b4fc" />
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.biometricCardTitle} numberOfLines={1}>Sleep & Circadian Restoration</Text>
                         <Text style={styles.biometricCardSub} numberOfLines={1}>Neuro-muscular recovery & sleep quality</Text>
                       </View>
                       <View style={[styles.biometricScorePill, { backgroundColor: "rgba(99, 102, 241, 0.15)" }]}>
-                        <Text style={[styles.biometricScorePillText, { color: "#4338ca" }]}>
+                        <Text style={[styles.biometricScorePillText, { color: "#a5b4fc" }]}>
                           {selectedRecord?.sleepHours ? `${selectedRecord.sleepHours} hrs` : "0.0 hrs"}
                         </Text>
                       </View>
@@ -1112,7 +1148,7 @@ export default function AnalyticsScreen() {
                     </View>
                     <View style={styles.biometricStatItem}>
                       <Text style={styles.biometricStatLabel}>Restoration Quality</Text>
-                      <Text style={[styles.biometricStatValue, { color: "#4338ca" }]}>
+                      <Text style={[styles.biometricStatValue, { color: "#a5b4fc" }]}>
                         {selectedRecord?.sleepQuality || "Normal"}
                       </Text>
                     </View>
@@ -1128,14 +1164,14 @@ export default function AnalyticsScreen() {
                   <View style={styles.biometricCardTop}>
                     <View style={styles.biometricTitleRow}>
                       <View style={[styles.biometricIconBadge, { backgroundColor: "rgba(2, 132, 199, 0.15)" }]}>
-                        <Droplets size={15} color="#0284c7" />
+                        <Droplets size={15} color="#38bdf8" />
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.biometricCardTitle} numberOfLines={1}>Hydration & Electrolytes</Text>
                         <Text style={styles.biometricCardSub} numberOfLines={1}>Cellular hydration, water volume & fluid pacing</Text>
                       </View>
                       <View style={[styles.biometricScorePill, { backgroundColor: "rgba(2, 132, 199, 0.15)" }]}>
-                        <Text style={[styles.biometricScorePillText, { color: "#0284c7" }]}>
+                        <Text style={[styles.biometricScorePillText, { color: "#38bdf8" }]}>
                           {selectedRecord?.hydrationMl ? `${selectedRecord.hydrationMl} ml` : "0 ml"}
                         </Text>
                       </View>
@@ -1145,7 +1181,7 @@ export default function AnalyticsScreen() {
                   <View style={styles.biometricStatsRow}>
                     <View style={styles.biometricStatItem}>
                       <Text style={styles.biometricStatLabel}>Total Volume</Text>
-                      <Text style={[styles.biometricStatValue, { color: "#0284c7" }]}>
+                      <Text style={[styles.biometricStatValue, { color: "#38bdf8" }]}>
                         {selectedRecord?.hydrationMl ? `${selectedRecord.hydrationMl} ml` : "0 ml"}
                       </Text>
                     </View>
@@ -1201,7 +1237,7 @@ export default function AnalyticsScreen() {
                           styles.biometricStatValue,
                           {
                             fontSize: 11,
-                            color: (selectedRecord?.screenMinutes || 0) <= screenLimitMinutes ? "#047857" : "#dc2626",
+                            color: (selectedRecord?.screenMinutes || 0) <= screenLimitMinutes ? "#34d399" : "#dc2626",
                           },
                         ]}
                       >
@@ -1283,7 +1319,7 @@ export default function AnalyticsScreen() {
                 <View style={styles.insightCard}>
                   <View style={styles.insightCardHeader}>
                     <View style={styles.insightIconBadgeGreen}>
-                      <Footprints size={15} color="#047857" />
+                      <Footprints size={15} color="#34d399" />
                     </View>
                     <View style={{ flex: 1, marginRight: 6 }}>
                       <Text style={styles.insightCardTitle} numberOfLines={1}>{aiInsights.movement.title}</Text>
@@ -1316,11 +1352,11 @@ export default function AnalyticsScreen() {
                   </View>
                   <Text style={styles.insightObservation}>{aiInsights.movement.observation}</Text>
                   <View style={styles.loreBox}>
-                    <Info size={13} color="#047857" style={{ marginTop: 2 }} />
+                    <Info size={13} color="#34d399" style={{ marginTop: 2 }} />
                     <Text style={styles.loreText}>{aiInsights.movement.clinicalLore}</Text>
                   </View>
                   <View style={styles.actionTipBox}>
-                    <Sparkles size={13} color="#b45309" style={{ marginTop: 2 }} />
+                    <Sparkles size={13} color="#fbbf24" style={{ marginTop: 2 }} />
                     <Text style={styles.actionTipText}>
                       <Text style={{ fontWeight: "bold" }}>Next Action: </Text>
                       {aiInsights.movement.actionableTip}
@@ -1333,7 +1369,7 @@ export default function AnalyticsScreen() {
                 <View style={styles.insightCard}>
                   <View style={styles.insightCardHeader}>
                     <View style={styles.insightIconBadgePurple}>
-                      <Moon size={15} color="#4338ca" />
+                      <Moon size={15} color="#a5b4fc" />
                     </View>
                     <View style={{ flex: 1, marginRight: 6 }}>
                       <Text style={styles.insightCardTitle} numberOfLines={1}>{aiInsights.recovery.title}</Text>
@@ -1366,11 +1402,11 @@ export default function AnalyticsScreen() {
                   </View>
                   <Text style={styles.insightObservation}>{aiInsights.recovery.observation}</Text>
                   <View style={styles.loreBox}>
-                    <Info size={13} color="#4338ca" style={{ marginTop: 2 }} />
+                    <Info size={13} color="#a5b4fc" style={{ marginTop: 2 }} />
                     <Text style={styles.loreText}>{aiInsights.recovery.clinicalLore}</Text>
                   </View>
                   <View style={styles.actionTipBox}>
-                    <Sparkles size={13} color="#b45309" style={{ marginTop: 2 }} />
+                    <Sparkles size={13} color="#fbbf24" style={{ marginTop: 2 }} />
                     <Text style={styles.actionTipText}>
                       <Text style={{ fontWeight: "bold" }}>Next Action: </Text>
                       {aiInsights.recovery.actionableTip}
@@ -1383,7 +1419,7 @@ export default function AnalyticsScreen() {
                 <View style={styles.insightCard}>
                   <View style={styles.insightCardHeader}>
                     <View style={styles.insightIconBadgeAmber}>
-                      <Utensils size={15} color="#b45309" />
+                      <Utensils size={15} color="#fbbf24" />
                     </View>
                     <View style={{ flex: 1, marginRight: 6 }}>
                       <Text style={styles.insightCardTitle} numberOfLines={1}>{aiInsights.nutrition.title}</Text>
@@ -1416,11 +1452,11 @@ export default function AnalyticsScreen() {
                   </View>
                   <Text style={styles.insightObservation}>{aiInsights.nutrition.observation}</Text>
                   <View style={styles.loreBox}>
-                    <Info size={13} color="#b45309" style={{ marginTop: 2 }} />
+                    <Info size={13} color="#fbbf24" style={{ marginTop: 2 }} />
                     <Text style={styles.loreText}>{aiInsights.nutrition.clinicalLore}</Text>
                   </View>
                   <View style={styles.actionTipBox}>
-                    <Sparkles size={13} color="#b45309" style={{ marginTop: 2 }} />
+                    <Sparkles size={13} color="#fbbf24" style={{ marginTop: 2 }} />
                     <Text style={styles.actionTipText}>
                       <Text style={{ fontWeight: "bold" }}>Next Action: </Text>
                       {aiInsights.nutrition.actionableTip}
@@ -1443,7 +1479,7 @@ export default function AnalyticsScreen() {
             <View style={styles.notificationCard}>
               <View style={styles.notificationHeader}>
                 <View style={styles.bellIconBox}>
-                  <Bell size={16} color="#047857" />
+                  <Bell size={16} color="#34d399" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.notifTitle}>8:00 AM Daily Briefing & Alert</Text>
@@ -1460,7 +1496,7 @@ export default function AnalyticsScreen() {
               ) : null}
 
               <Pressable style={styles.testAlertBtn} onPress={handleTestNotification}>
-                <Bell size={13} color="#ffffff" />
+                <Bell size={13} color="#050b08" />
                 <Text style={styles.testAlertBtnText}>Test 8:00 AM Health Briefing</Text>
               </Pressable>
             </View>
@@ -1486,8 +1522,19 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === "ios" ? 54 : 38,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.15)",
-    backgroundColor: THEME.colors.bgSolid,
+    borderBottomColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(5, 11, 8, 0.94)",
+  },
+  menuBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.09)",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   headerRow: {
     flexDirection: "row",
@@ -1593,8 +1640,11 @@ const styles = StyleSheet.create({
 
   scrollContent: {
     padding: 16,
-    paddingBottom: 110,
+    paddingBottom: 112,
     gap: 16,
+    width: "100%",
+    maxWidth: 520,
+    alignSelf: "center",
   },
 
   tirTelemetryCard: {
@@ -2457,7 +2507,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   testAlertBtnText: {
-    color: "#ffffff",
+    color: "#050b08",
     fontSize: 12,
     fontWeight: "800",
   },

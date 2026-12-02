@@ -9,13 +9,12 @@ import {
   Animated,
   Dimensions,
   Platform,
-  Alert,
-  BackHandler,
 } from "react-native";
 import { useRouter, usePathname } from "expo-router";
 import { useGetProfile } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { storage } from "@/services/storage";
+import { showToast } from "@/services/appFeedback";
 import { syncHealthData } from "@/services/health";
 import {
   disconnectGoogleCalendar,
@@ -24,7 +23,6 @@ import {
 } from "@/services/googleAuth";
 import { GoogleIcon } from "@/components/GoogleIcon";
 import THEME from "@/constants/theme";
-import { registerBackHandler } from "@/services/backNavigation";
 import { PressableScale } from "@/components/motion/PressableScale";
 import {
   LayoutGrid,
@@ -40,9 +38,7 @@ import {
   Sliders,
   LogOut,
   Bell,
-  Clock,
   Bluetooth,
-  Watch,
   Trophy,
   Calendar,
 } from "lucide-react-native";
@@ -78,6 +74,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
       setShouldRender(true);
       let raf1 = 0;
       let raf2 = 0;
+      let settleTimer: ReturnType<typeof setTimeout> | null = null;
       raf1 = requestAnimationFrame(() => {
         const backdropNode = backdropWebRef.current as unknown as HTMLElement | null;
         const drawerNode = drawerWebRef.current as unknown as HTMLElement | null;
@@ -100,11 +97,16 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
             drawerNode.style.transition = "transform 250ms cubic-bezier(0.22, 1, 0.36, 1)";
             drawerNode.style.transform = "translate3d(0, 0, 0)";
           }
+          settleTimer = setTimeout(() => {
+            if (backdropNode?.style) backdropNode.style.willChange = "auto";
+            if (drawerNode?.style) drawerNode.style.willChange = "auto";
+          }, 280);
         });
       });
       return () => {
         if (raf1) cancelAnimationFrame(raf1);
         if (raf2) cancelAnimationFrame(raf2);
+        if (settleTimer) clearTimeout(settleTimer);
       };
     } else {
       const backdropNode = backdropWebRef.current as unknown as HTMLElement | null;
@@ -160,14 +162,6 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
     }
   }, [isOpen, hiddenOffset, shouldRender, translateX, backdropOpacity]);
 
-  // Intercept back press (both Android native & Capacitor WebView) to close drawer
-  useEffect(() => {
-    if (!isOpen) return;
-    return registerBackHandler(`drawer-${side}`, 100, () => {
-      onClose();
-      return true;
-    });
-  }, [isOpen, onClose, side]);
 
   const handleNavigate = (route: string) => {
     onClose();
@@ -179,9 +173,9 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
   const handleForceSync = async () => {
     try {
       await syncHealthData();
-      Alert.alert("Synced", "Health data synchronized successfully.");
+      showToast("Synced", "Health data synchronized cleanly.", "success");
     } catch {
-      Alert.alert("Sync", "Wearable data up to date.");
+      showToast("Local Sync Active", "Wearable & SQLite records up to date.", "info");
     }
   };
 
@@ -300,7 +294,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               </View>
               <Text style={styles.navSub}>Google Calendar, tasks & daily health digest</Text>
             </View>
-            <ChevronRight size={16} color="#475569" />
+            <ChevronRight size={16} color="#64748b" />
           </PressableScale>
 
           {/* Wearable Bluetooth Sync (OpenStrap Edge) */}
@@ -324,7 +318,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               </View>
               <Text style={styles.navSub}>Oura, Whoop, Garmin, Mi Band & Rings</Text>
             </View>
-            <ChevronRight size={16} color="#475569" />
+            <ChevronRight size={16} color="#64748b" />
           </PressableScale>
 
           {/* Reminders & Alarms (New Dedicated Alarm Screen) */}
@@ -343,7 +337,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navTitle}>Reminders & Alarms</Text>
               <Text style={styles.navSub}>Ringing chimes, wakeups & smart nudges</Text>
             </View>
-            <ChevronRight size={16} color="#475569" />
+            <ChevronRight size={16} color="#64748b" />
           </PressableScale>
 
           {/* Analytics Item */}
@@ -362,7 +356,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navTitle}>Biometric Analytics</Text>
               <Text style={styles.navSub}>Score trends, telemetry & 30-day radar</Text>
             </View>
-            <ChevronRight size={16} color="#475569" />
+            <ChevronRight size={16} color="#64748b" />
           </PressableScale>
 
           {/* Safety Item */}
@@ -381,7 +375,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navTitle}>Medical & Safety ID</Text>
               <Text style={styles.navSub}>Emergency profile, allergies & protocols</Text>
             </View>
-            <ChevronRight size={16} color="#475569" />
+            <ChevronRight size={16} color="#64748b" />
           </PressableScale>
 
           {/* Achievements & Badges Item */}
@@ -405,7 +399,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               </View>
               <Text style={styles.navSub}>Consistency streaks, tiers & rewards</Text>
             </View>
-            <ChevronRight size={16} color="#475569" />
+            <ChevronRight size={16} color="#64748b" />
           </PressableScale>
 
           {/* Settings Item */}
@@ -424,7 +418,7 @@ export function SlideMenuDrawer({ isOpen, onClose, side = "left" }: SlideMenuDra
               <Text style={styles.navTitle}>App Settings</Text>
               <Text style={styles.navSub}>Profile, targets, permissions & security</Text>
             </View>
-            <ChevronRight size={16} color="#475569" />
+            <ChevronRight size={16} color="#64748b" />
           </PressableScale>
 
           {/* SECTION 2: CORE TRACKERS */}
@@ -629,7 +623,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.2)",
+    borderColor: "rgba(255, 255, 255, 0.12)",
   },
   drawerScroll: {
     flex: 1,
@@ -652,7 +646,7 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: THEME.colors.drawerItemBg,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.15)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 16,
     padding: 12,
     marginBottom: 8,
@@ -690,7 +684,7 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: THEME.colors.drawerItemBg,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.15)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -705,7 +699,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: THEME.colors.drawerItemBg,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.15)",
+    borderColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,

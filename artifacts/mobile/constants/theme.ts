@@ -1,57 +1,57 @@
 /**
- * Lumen AI – Eucalyptus, Sage & Warm Champagne Design System
+ * Lumen AI – Obsidian Bio-OS Design System
  * ─────────────────────────────────────────────────────────────
- * Luminous frosted-glass surfaces, ambient atmospheric aura,
- * and bright, high-contrast, crystal-clear typography.
+ * Deep Obsidian glass surfaces, specular top edge highlights,
+ * emerald/cyan/violet/amber clinical accents, and crisp contrast.
  */
 
 export const THEME = {
   /* ──── Background ──── */
   colors: {
-    /** Deep sage-forest gradient stops (top → bottom) */
-    bgGradientStart: '#1b2e28',
-    bgGradientMid: '#243e35',
-    bgGradientEnd: '#111e19',
+    /** Deep Obsidian canvas gradient stops (top → bottom) */
+    bgGradientStart: '#07110d',
+    bgGradientMid: '#0b1813',
+    bgGradientEnd: '#050b08',
     /** Flat fallback */
-    bgSolid: '#162822',
+    bgSolid: '#050b08',
 
-    /* ──── Ambient Atmospheric Glow (Warm Champagne & Sunlight Aura) ──── */
-    ambientChampagne: '#cfb9a5',
-    ambientChampagneGlow: 'rgba(207, 185, 165, 0.28)',
-    ambientEmeraldGlow: 'rgba(36, 68, 56, 0.35)',
+    /* ──── Ambient Atmospheric Glow (Emerald & Teal Aura) ──── */
+    ambientChampagne: '#10b981',
+    ambientChampagneGlow: 'rgba(16, 185, 129, 0.22)',
+    ambientEmeraldGlow: 'rgba(16, 185, 129, 0.18)',
 
-    /* ──── Frosted Card Surfaces ──── */
-    /** Primary frosted luminous light-sage card */
-    cardBg: 'rgba(238, 245, 242, 0.94)',
-    /** Solid variant */
-    cardBgSolid: '#eef5f2',
-    /** Secondary/lighter card */
-    cardBgLight: '#e4eee9',
-    /** Crisp luminous card border */
-    cardBorder: 'rgba(215, 230, 224, 0.75)',
+    /* ──── Obsidian Dark Glass Surfaces ──── */
+    /** Primary Obsidian dark-glass card */
+    cardBg: 'rgba(9, 20, 16, 0.90)',
+    /** Solid Obsidian variant */
+    cardBgSolid: '#091410',
+    /** Elevated inner card */
+    cardBgLight: 'rgba(13, 28, 22, 0.92)',
+    /** Subtle specular border */
+    cardBorder: 'rgba(255, 255, 255, 0.09)',
     /** Inner-card divider */
-    cardDivider: 'rgba(190, 210, 202, 0.45)',
+    cardDivider: 'rgba(255, 255, 255, 0.07)',
 
-    /* ──── Text on Cards (Deep, Crisp, High-Contrast) ──── */
-    /** Primary heading on card – deep sharp forest charcoal */
-    cardTextPrimary: '#0b1612',
-    /** Secondary/body on card – rich, legible slate */
-    cardTextSecondary: '#244538',
-    /** Tertiary/muted on card */
-    cardTextTertiary: '#44695a',
+    /* ──── Text on Cards (Crisp, High-Contrast Light Inks) ──── */
+    /** Primary heading on Obsidian card */
+    cardTextPrimary: '#f8fafc',
+    /** Secondary/body on Obsidian card */
+    cardTextSecondary: '#94a3b8',
+    /** Tertiary/muted on Obsidian card */
+    cardTextTertiary: '#64748b',
 
     /* ──── Text on Dark Background (Ultra-Bright & Crisp) ──── */
-    /** Page title / hero text – bright pure white */
-    textOnDarkPrimary: '#ffffff',
-    /** Page subtitle – bright luminous frosted sage */
-    textOnDarkSecondary: '#e2ece7',
+    /** Page title / hero text – crisp snow white */
+    textOnDarkPrimary: '#f8fafc',
+    /** Page subtitle – cool slate */
+    textOnDarkSecondary: '#94a3b8',
     /** Muted label on dark */
-    textOnDarkTertiary: '#b8d0c6',
+    textOnDarkTertiary: '#64748b',
 
-    /* ──── Accent: Warm Caramel / Terracotta (Editorial Luxury from Reference) ──── */
-    accentCaramel: '#b87a4c',
-    accentCaramelLight: '#c98d60',
-    accentCaramelBg: 'rgba(184, 122, 76, 0.18)',
+    /* ──── Accent: Amber / Warm Highlight ──── */
+    accentCaramel: '#f59e0b',
+    accentCaramelLight: '#fbbf24',
+    accentCaramelBg: 'rgba(245, 158, 11, 0.16)',
 
     /* ──── Accent: Orange/Amber (Steps, Streaks & Burn) ──── */
     accentOrange: '#f97316',
@@ -63,60 +63,60 @@ export const THEME = {
     accentGreenLight: '#34d399',
     accentGreenBg: 'rgba(16, 185, 129, 0.15)',
 
-    /* ──── Accent: Teal (charts/bars) ──── */
-    accentTeal: '#0e2a24',
-    accentTealLight: '#1a4a40',
+    /* ──── Accent: Primary Action Emerald ──── */
+    accentTeal: '#10b981',
+    accentTealLight: '#34d399',
 
     /* ──── Status Colours ──── */
     statusSuccess: '#10b981',
     statusWarning: '#f59e0b',
     statusError: '#ef4444',
-    statusInfo: '#3b82f6',
+    statusInfo: '#38bdf8',
 
     /* ──── Bottom Navigation (Floating Capsule Island) ──── */
     /** Floating capsule background */
-    navIslandBg: '#111d18',
+    navIslandBg: '#0b1612',
     navIslandBorder: 'rgba(255, 255, 255, 0.12)',
     /** Active tab pill */
     navActivePill: '#ffffff',
     /** Active tab icon/text */
-    navActiveIcon: '#0b1612',
-    /** Inactive tab icon – bright, crisp off-white/sage (never dull!) */
-    navInactiveIcon: '#e2ece7',
-    navInactiveText: '#a3c2b6',
+    navActiveIcon: '#050b08',
+    /** Inactive tab icon */
+    navInactiveIcon: '#cbd5e1',
+    navInactiveText: '#94a3b8',
 
     /* ──── Slide Drawer ──── */
-    drawerBg: '#12201b',
-    drawerItemBg: 'rgba(238, 245, 242, 0.14)',
-    drawerItemActiveBg: 'rgba(238, 245, 242, 0.24)',
-    drawerDivider: 'rgba(184, 208, 198, 0.22)',
+    drawerBg: '#08130f',
+    drawerItemBg: 'rgba(255, 255, 255, 0.045)',
+    drawerItemActiveBg: 'rgba(16, 185, 129, 0.14)',
+    drawerDivider: 'rgba(255, 255, 255, 0.08)',
 
     /* ──── Misc ──── */
-    overlay: 'rgba(11, 22, 19, 0.70)',
+    overlay: 'rgba(3, 9, 7, 0.84)',
     shimmer: 'rgba(255, 255, 255, 0.08)',
     white: '#ffffff',
     black: '#000000',
     transparent: 'transparent',
 
     /* ──── Chat Bubbles ──── */
-    chatAssistantBg: 'rgba(238, 245, 242, 0.95)',
-    chatAssistantText: '#0b1612',
-    chatUserBg: '#0e2a24',
+    chatAssistantBg: 'rgba(9, 20, 16, 0.92)',
+    chatAssistantText: '#f8fafc',
+    chatUserBg: '#0e2d21',
     chatUserText: '#ffffff',
-    chatInputBg: 'rgba(238, 245, 242, 0.18)',
-    chatInputText: '#ffffff',
-    chatInputPlaceholder: '#b8d0c6',
+    chatInputBg: 'rgba(255, 255, 255, 0.06)',
+    chatInputText: '#f8fafc',
+    chatInputPlaceholder: '#64748b',
 
     /* ──── Toggle / Switch ──── */
     toggleActive: '#10b981',
-    toggleInactive: '#385a4e',
+    toggleInactive: '#1e352d',
     toggleThumb: '#ffffff',
 
     /* ──── Pill / Segment Controls ──── */
-    pillActiveBg: '#0e2a24',
-    pillActiveText: '#ffffff',
-    pillInactiveBg: 'rgba(238, 245, 242, 0.18)',
-    pillInactiveText: '#e2ece7',
+    pillActiveBg: '#10b981',
+    pillActiveText: '#050b08',
+    pillInactiveBg: 'rgba(255, 255, 255, 0.05)',
+    pillInactiveText: '#94a3b8',
 
     /* ──── Badges / Achievement Tiers ──── */
     tierBronze: '#cd7f32',

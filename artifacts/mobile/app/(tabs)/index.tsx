@@ -11,7 +11,6 @@ import {
   RefreshControl,
   Dimensions,
   Modal,
-  Alert,
   AppState,
   AppStateStatus,
   Switch,
@@ -68,7 +67,11 @@ import {
   Info,
   Trophy,
   MapPin,
+  Sun,
+  Watch,
+  Footprints,
 } from "lucide-react-native";
+import { showAlert, showToast } from "@/services/appFeedback";
 import { locationService } from "@/services/locationService";
 import { sheetsTelemetryService } from "@/services/sheetsTelemetryService";
 import Svg, {
@@ -274,7 +277,7 @@ function Trend7DayChart({
           <Line x1="0" y1="10" x2={chartWidth} y2="10" stroke="rgba(200, 218, 210, 0.3)" strokeDasharray="4 4" />
           <Line x1="0" y1="45" x2={chartWidth} y2="45" stroke="rgba(255,255,255,0.05)" strokeDasharray="4 4" />
           <Line x1="0" y1="80" x2={chartWidth} y2="80" stroke="rgba(255,255,255,0.05)" strokeDasharray="4 4" />
-          <Line x1="0" y1={chartHeight} x2={chartWidth} y2={chartHeight} stroke="rgba(200, 218, 210, 0.4)" />
+          <Line x1="0" y1={chartHeight} x2={chartWidth} y2={chartHeight} stroke="rgba(255, 255, 255, 0.1)" />
 
           <Path d={areaPath} fill="url(#trendGrad)" />
           <Path d={linePath} stroke="#10b981" strokeWidth={2.5} fill="none" />
@@ -285,8 +288,8 @@ function Trend7DayChart({
               cx={p.x}
               cy={p.y}
               r={idx === points.length - 1 ? 5 : 3}
-              fill={idx === points.length - 1 ? "#06b6d4" : "#10b981"}
-              stroke="#ffffff"
+              fill={idx === points.length - 1 ? "#38bdf8" : "#10b981"}
+              stroke="#050b08"
               strokeWidth={2}
             />
           ))}
@@ -946,7 +949,7 @@ export default function DashboardScreen() {
   // Multi-source user name resolution (Profile, Google OAuth, Onboarding, Email prefix)
   const [userName, setUserName] = useState<string>(() => {
     const fromProfile = extractFirstName(profile?.name);
-    return fromProfile || "Sayak";
+    return fromProfile || "Member";
   });
 
   useEffect(() => {
@@ -1090,6 +1093,43 @@ export default function DashboardScreen() {
     dashboard?.topRecommendation?.body ||
     "Log your nutrition, hydration, sleep, and activity to receive personalized daily recommendations.";
 
+  const aiCta = useMemo(() => {
+    const cat = String(dashboard?.topRecommendation?.category || "").toLowerCase();
+    const recText = `${aiInsightTitle} ${aiInsightDesc}`.toLowerCase();
+
+    if (cat.includes("sleep") || recText.includes("sleep") || (!hasLoggedSleepToday && effectiveSleepHours === 0)) {
+      return {
+        label: "Log sleep recovery",
+        action: () => setShowSleepModal(true),
+      };
+    }
+    if (cat.includes("hydrat") || cat.includes("water") || recText.includes("hydrat") || waterCups < 4) {
+      return {
+        label: "Log hydration & electrolytes",
+        action: () => setShowHydrationModal(true),
+      };
+    }
+    if (cat.includes("activ") || cat.includes("work") || cat.includes("strain") || stepsCount < 3500) {
+      return {
+        label: "Log movement or workout",
+        action: () => router.push("/(tabs)/activity"),
+      };
+    }
+    return {
+      label: "Log a protein-rich meal",
+      action: () => router.push("/(tabs)/nutrition"),
+    };
+  }, [
+    dashboard?.topRecommendation?.category,
+    aiInsightTitle,
+    aiInsightDesc,
+    hasLoggedSleepToday,
+    effectiveSleepHours,
+    waterCups,
+    stepsCount,
+    router,
+  ]);
+
   const streaksList = useMemo(() => {
     return Array.isArray(streaksData) ? (streaksData as any[]) : [];
   }, [streaksData]);
@@ -1143,7 +1183,7 @@ export default function DashboardScreen() {
       })
     );
     setShowSleepModal(false);
-    Alert.alert("Sleep Logged", `Recorded ${sleepHoursLogged}h of ${sleepQuality.toLowerCase()} sleep.`);
+    showToast("Sleep Logged", `Recorded ${sleepHoursLogged}h of ${sleepQuality.toLowerCase()} sleep.`, "success");
   };
 
   // Dedicated helpers to open Android intent or settings (Mindful Architecture)
@@ -1235,11 +1275,11 @@ export default function DashboardScreen() {
     setReflectionNote("");
     const refreshed = await getFocusSessionsToday();
     setTodayFocusSessions(refreshed);
-    Alert.alert("Focus Logged 🎉", `Great work! Your session has been recorded.`);
+    showToast("Focus Logged", "Great work! Your session has been recorded.", "success");
   };
 
   const handleCancelFocus = () => {
-    Alert.alert(
+    showAlert(
       "End Focus Session?",
       "Are you sure you want to end your focus session early?",
       [
@@ -1321,7 +1361,7 @@ export default function DashboardScreen() {
     await loadHistory();
     setShowScreenTimeModal(false);
     const hrs = (screenLimitMinutes / 60).toFixed(screenLimitMinutes % 60 === 0 ? 0 : 1);
-    Alert.alert("Wellbeing Calibrated", `Daily screen limit set to ${hrs}h with Wind Down scheduled.`);
+    showToast("Wellbeing Calibrated", `Daily screen limit set to ${hrs}h with Wind Down scheduled.`, "success");
   };
 
   return (
@@ -1403,7 +1443,7 @@ export default function DashboardScreen() {
             <View style={styles.freshDayBannerGlow} />
             <View style={styles.freshDayBannerRow}>
               <View style={styles.freshDayIconBadge}>
-                <Text style={styles.freshDayEmoji}>🌅</Text>
+                <Sun size={20} color="#34d399" />
               </View>
               <View style={styles.freshDayTextCol}>
                 <View style={styles.freshDayTitleRow}>
@@ -1537,11 +1577,11 @@ export default function DashboardScreen() {
             style={styles.aiActionBtn}
             onPress={() => {
               triggerHaptic();
-              router.push("/(tabs)/nutrition");
+              aiCta.action();
             }}
           >
-            <Text style={styles.aiActionBtnText}>Log a protein-rich meal</Text>
-            <ChevronRight size={14} color="#f59e0b" />
+            <Text style={styles.aiActionBtnText} numberOfLines={1}>{aiCta.label}</Text>
+            <ChevronRight size={15} color="#050b08" />
           </Pressable>
         </View>
 
@@ -1562,10 +1602,10 @@ export default function DashboardScreen() {
           >
             <View style={styles.pillarTopRow}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flex: 1, minWidth: 0, marginRight: 4 }}>
-                <Utensils size={14} color="#047857" />
+                <Utensils size={14} color="#34d399" />
                 <Text style={styles.pillarTitle} numberOfLines={1}>Nutrition</Text>
               </View>
-              <Text style={[styles.pillarScore, { color: "#047857" }]}>
+              <Text style={[styles.pillarScore, { color: "#34d399" }]}>
                 {dynamicNutritionScore > 0 ? dynamicNutritionScore.toFixed(1) : "0.0"}
               </Text>
             </View>
@@ -1575,7 +1615,7 @@ export default function DashboardScreen() {
                   styles.pillarBarFill,
                   {
                     width: `${Math.min(100, Math.max(10, dynamicNutritionScore * 10))}%`,
-                    backgroundColor: "#047857",
+                    backgroundColor: "#34d399",
                   },
                 ]}
               />
@@ -1598,10 +1638,10 @@ export default function DashboardScreen() {
           >
             <View style={styles.pillarTopRow}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flex: 1, minWidth: 0, marginRight: 4 }}>
-                <Moon size={14} color="#b45309" />
+                <Moon size={14} color="#fbbf24" />
                 <Text style={styles.pillarTitle} numberOfLines={1}>Sleep</Text>
               </View>
-              <Text style={[styles.pillarScore, { color: "#b45309" }]}>
+              <Text style={[styles.pillarScore, { color: "#fbbf24" }]}>
                 {dynamicSleepScore > 0 ? dynamicSleepScore.toFixed(1) : "0.0"}
               </Text>
             </View>
@@ -1611,7 +1651,7 @@ export default function DashboardScreen() {
                   styles.pillarBarFill,
                   {
                     width: `${Math.min(100, Math.max(10, dynamicSleepScore * 10))}%`,
-                    backgroundColor: "#b45309",
+                    backgroundColor: "#fbbf24",
                   },
                 ]}
               />
@@ -1634,10 +1674,10 @@ export default function DashboardScreen() {
           >
             <View style={styles.pillarTopRow}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flex: 1, minWidth: 0, marginRight: 4 }}>
-                <Activity size={14} color="#0891b2" />
+                <Activity size={14} color="#38bdf8" />
                 <Text style={styles.pillarTitle} numberOfLines={1}>Activity</Text>
               </View>
-              <Text style={[styles.pillarScore, { color: "#0891b2" }]}>
+              <Text style={[styles.pillarScore, { color: "#38bdf8" }]}>
                 {dynamicActivityScore > 0 ? dynamicActivityScore.toFixed(1) : "0.0"}
               </Text>
             </View>
@@ -1647,7 +1687,7 @@ export default function DashboardScreen() {
                   styles.pillarBarFill,
                   {
                     width: `${Math.min(100, Math.max(10, dynamicActivityScore * 10))}%`,
-                    backgroundColor: "#0891b2",
+                    backgroundColor: "#38bdf8",
                   },
                 ]}
               />
@@ -1662,8 +1702,8 @@ export default function DashboardScreen() {
             style={({ pressed }) => [
               styles.pillarCard,
               liveFocus.isActive && {
-                borderColor: liveFocus.isPaused ? "rgba(245, 158, 11, 0.6)" : "rgba(168, 85, 247, 0.7)",
-                backgroundColor: liveFocus.isPaused ? "rgba(245, 158, 11, 0.08)" : "rgba(168, 85, 247, 0.1)",
+                borderColor: liveFocus.isPaused ? "rgba(245, 158, 11, 0.6)" : "rgba(167, 139, 250, 0.6)",
+                backgroundColor: liveFocus.isPaused ? "rgba(245, 158, 11, 0.08)" : "rgba(167, 139, 250, 0.1)",
               },
               pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
             ]}
@@ -1681,7 +1721,7 @@ export default function DashboardScreen() {
           >
             <View style={styles.pillarTopRow}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flex: 1, minWidth: 0, marginRight: 4 }}>
-                <Smartphone size={14} color={liveFocus.isActive ? "#047857" : "#7e22ce"} />
+                <Smartphone size={14} color={liveFocus.isActive ? "#34d399" : "#a78bfa"} />
                 <Text style={styles.pillarTitle} numberOfLines={1}>Screen</Text>
               </View>
               {liveFocus.isActive ? (
@@ -1694,7 +1734,7 @@ export default function DashboardScreen() {
                   <Text
                     style={[
                       styles.pillarFocusLiveBadgeText,
-                      { color: liveFocus.isPaused ? "#b45309" : "#047857" },
+                      { color: liveFocus.isPaused ? "#fbbf24" : "#34d399" },
                     ]}
                     numberOfLines={1}
                   >
@@ -1702,7 +1742,7 @@ export default function DashboardScreen() {
                   </Text>
                 </View>
               ) : (
-                <Text style={[styles.pillarScore, { color: "#7e22ce" }]}>
+                <Text style={[styles.pillarScore, { color: "#a78bfa" }]}>
                   {dynamicScreenScore.toFixed(1)}
                 </Text>
               )}
@@ -1716,8 +1756,8 @@ export default function DashboardScreen() {
                       ? `${liveFocus.progressPercent}%`
                       : `${Math.min(100, dynamicScreenScore * 10)}%`,
                     backgroundColor: liveFocus.isActive
-                      ? liveFocus.isPaused ? "#b45309" : "#047857"
-                      : "#7e22ce",
+                      ? liveFocus.isPaused ? "#fbbf24" : "#34d399"
+                      : "#a78bfa",
                   },
                 ]}
               />
@@ -1744,7 +1784,7 @@ export default function DashboardScreen() {
         >
           <View style={styles.hydrationTopRow}>
             <View style={styles.dropCircle}>
-              <Droplet size={18} color="#0891b2" />
+              <Droplet size={18} color="#38bdf8" />
             </View>
             <View style={{ flex: 1, marginLeft: 10, minWidth: 0 }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
@@ -1756,16 +1796,16 @@ export default function DashboardScreen() {
                     </Text>
                   </View>
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <Text style={[styles.pillarScore, { color: "#0891b2" }]}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                  <Text style={[styles.pillarScore, { color: "#38bdf8" }]}>
                     {dynamicHydrationScore > 0 ? dynamicHydrationScore.toFixed(1) : "0.0"}
                   </Text>
-                  <ChevronRight size={16} color="#244538" />
+                  <ChevronRight size={16} color="#94a3b8" />
                 </View>
               </View>
               <Text style={styles.bioCardValue} numberOfLines={1}>
                 {hydration.todayMl > 0 ? `${hydration.todayMl.toLocaleString()} ml` : `${waterCups * 250} ml`}
-                <Text style={{ fontSize: 13, color: "#244538", fontWeight: "700" }}>
+                <Text style={{ fontSize: 13, color: "#94a3b8", fontWeight: "700" }}>
                   {" "}/ {hydration.targetMl.toLocaleString()} ml ({waterCups} / {hydration.targetCups} cups)
                 </Text>
               </Text>
@@ -1785,15 +1825,18 @@ export default function DashboardScreen() {
 
           {/* Hydration Reminder Quick Indicator */}
           <View style={styles.hydrationCardReminderRow}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Bell size={12} color={hydration.remindersEnabled ? "#0891b2" : "#94a3b8"} />
-              <Text style={styles.hydrationCardReminderText}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0, marginRight: 6 }}>
+              <Bell size={12} color={hydration.remindersEnabled ? "#38bdf8" : "#94a3b8"} />
+              <Text style={styles.hydrationCardReminderText} numberOfLines={1}>
                 {hydration.remindersEnabled
                   ? `Prompts: ${hydration.nextPromptTimeStr || `Every ${hydration.reminderIntervalHours}h`}`
                   : "Prompts: Off"}
               </Text>
             </View>
-            <Text style={styles.hydrationCardReminderAction}>Set Nudges ➔</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
+              <Text style={styles.hydrationCardReminderAction}>Set Nudges</Text>
+              <ChevronRight size={12} color="#38bdf8" />
+            </View>
           </View>
 
           {/* Quick Container Buttons Horizontal Carousel */}
@@ -1806,7 +1849,7 @@ export default function DashboardScreen() {
                   logDrink(250, "water");
                 }}
               >
-                <Text style={styles.hydrationQuickIcon}>🥛</Text>
+                <Droplet size={12} color="#38bdf8" />
                 <Text style={styles.hydrationQuickText}>+250ml</Text>
               </Pressable>
 
@@ -1817,7 +1860,7 @@ export default function DashboardScreen() {
                   logDrink(500, "water");
                 }}
               >
-                <Text style={styles.hydrationQuickIcon}>🍶</Text>
+                <Droplet size={13} color="#38bdf8" />
                 <Text style={styles.hydrationQuickText}>+500ml</Text>
               </Pressable>
 
@@ -1828,7 +1871,7 @@ export default function DashboardScreen() {
                   logDrink(750, "water");
                 }}
               >
-                <Text style={styles.hydrationQuickIcon}>🥤</Text>
+                <Droplet size={14} color="#38bdf8" />
                 <Text style={styles.hydrationQuickText}>+750ml</Text>
               </Pressable>
 
@@ -1839,8 +1882,8 @@ export default function DashboardScreen() {
                   logDrink(350, "electrolytes");
                 }}
               >
-                <Text style={styles.hydrationQuickIcon}>⚡</Text>
-                <Text style={[styles.hydrationQuickText, { color: "#f59e0b" }]}>+350ml Electro</Text>
+                <Zap size={12} color="#fbbf24" />
+                <Text style={[styles.hydrationQuickText, { color: "#fbbf24" }]}>+350ml Electro</Text>
               </Pressable>
 
               <View style={styles.hydrationQuickDivider} />
@@ -1997,8 +2040,9 @@ export default function DashboardScreen() {
             onPress={() => router.push("/(tabs)/analytics")}
           >
             <Text style={styles.trendMonthlyLinkText}>
-              View Full Monthly Calendar & Biometrics ➔
+              View Full Monthly Calendar & Biometrics
             </Text>
+            <ChevronRight size={14} color="#34d399" />
           </Pressable>
         </View>
 
@@ -2056,19 +2100,29 @@ export default function DashboardScreen() {
           </View>
 
           <View style={styles.burnBannerSubRow}>
-            <Text style={styles.burnBannerSubText} numberOfLines={1}>
-              {liveSensorMetrics.isWearableSourceActive ? "⌚ Wearable: " : "🚶 Steps: "}
-              <Text style={{ color: "#38bdf8", fontWeight: "bold" }}>
-                {stepsCaloriesBurned} kcal
-              </Text>{" "}
-              ({stepsCount.toLocaleString()} steps)
-            </Text>
-            <Text style={styles.burnBannerSubText} numberOfLines={1}>
-              ⚡ Workouts:{" "}
-              <Text style={{ color: "#10b981", fontWeight: "bold" }}>
-                {workoutCaloriesBurned} kcal
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flex: 1, minWidth: 0 }}>
+              {liveSensorMetrics.isWearableSourceActive ? (
+                <Watch size={12} color="#38bdf8" />
+              ) : (
+                <Footprints size={12} color="#38bdf8" />
+              )}
+              <Text style={styles.burnBannerSubText} numberOfLines={1}>
+                {liveSensorMetrics.isWearableSourceActive ? "Wearable: " : "Steps: "}
+                <Text style={{ color: "#38bdf8", fontWeight: "bold" }}>
+                  {stepsCaloriesBurned} kcal
+                </Text>{" "}
+                ({stepsCount.toLocaleString()} steps)
               </Text>
-            </Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+              <Zap size={12} color="#34d399" />
+              <Text style={styles.burnBannerSubText} numberOfLines={1}>
+                Workouts:{" "}
+                <Text style={{ color: "#34d399", fontWeight: "bold" }}>
+                  {workoutCaloriesBurned} kcal
+                </Text>
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -2658,15 +2712,18 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   aiActionBtn: {
+    marginTop: 12,
+    flexDirection: "row",
     backgroundColor: THEME.colors.accentTeal,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
   },
   aiActionBtnText: {
-    color: "#ffffff",
+    color: "#050b08",
     fontSize: 13,
     fontWeight: "800",
   },
@@ -2705,7 +2762,7 @@ const styles = StyleSheet.create({
   },
   pillarBarTrack: {
     height: 4,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 2,
     marginVertical: 8,
     overflow: "hidden",
@@ -2715,7 +2772,7 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   pillarSubtitle: {
-    color: "#162e24",
+    color: "#94a3b8",
     fontSize: 11,
     fontWeight: "700",
     lineHeight: 15,
@@ -2846,7 +2903,7 @@ const styles = StyleSheet.create({
   spotlightTrack: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     overflow: "hidden",
   },
   spotlightFill: {
@@ -2916,7 +2973,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
   },
   yAxisText: {
-    color: "#475569",
+    color: "#94a3b8",
     fontSize: 9,
     fontWeight: "600",
   },
@@ -2926,7 +2983,7 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   xAxisText: {
-    color: "#64748b",
+    color: "#94a3b8",
     fontSize: 10,
     fontWeight: "600",
   },
@@ -2938,11 +2995,13 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "rgba(16, 185, 129, 0.25)",
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
   },
   trendMonthlyLinkText: {
-    color: "#047857",
+    color: "#34d399",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -2998,12 +3057,14 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 8,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.1)",
     alignItems: "center",
     justifyContent: "center",
   },
   waterTargetText: {
-    color: "#64748b",
+    color: "#94a3b8",
     fontSize: 10,
     fontWeight: "600",
   },
@@ -3028,7 +3089,7 @@ const styles = StyleSheet.create({
   },
   calBarTrack: {
     height: 4,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 2,
     marginVertical: 10,
     overflow: "hidden",
@@ -3171,11 +3232,11 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "rgba(11, 22, 18, 0.08)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(11, 22, 18, 0.12)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
   modalSectionLabel: {
     fontSize: 11,
@@ -3191,9 +3252,9 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   hoursChip: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 9,
@@ -3208,7 +3269,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   hoursChipTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
   },
   sleepStepperBtn: {
     width: 24,
@@ -3227,15 +3288,15 @@ const styles = StyleSheet.create({
   },
   qualityCard: {
     width: "48%",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 12,
     padding: 10,
   },
   qualityCardActive: {
-    borderColor: "#b45309",
-    backgroundColor: "rgba(180, 83, 9, 0.08)",
+    borderColor: "#fbbf24",
+    backgroundColor: "rgba(245, 158, 11, 0.14)",
   },
   qualityTitle: {
     color: THEME.colors.cardTextPrimary,
@@ -3243,7 +3304,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   qualityTitleActive: {
-    color: "#b45309",
+    color: "#fbbf24",
   },
   qualityDesc: {
     color: THEME.colors.cardTextSecondary,
@@ -3251,12 +3312,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   telemetryCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 12,
     marginVertical: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     gap: 6,
   },
   telemetryRow: {
@@ -3269,7 +3330,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   telemetryVal: {
-    color: "#047857",
+    color: "#34d399",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -3282,7 +3343,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
   modalPrimaryBtnText: {
-    color: "#ffffff",
+    color: "#050b08",
     fontSize: 15,
     fontWeight: "800",
   },
@@ -3328,7 +3389,7 @@ const styles = StyleSheet.create({
   },
   screenBarTrack: {
     height: 6,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 3,
     marginTop: 12,
     overflow: "hidden",
@@ -3345,12 +3406,12 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   categoryList: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 12,
     gap: 8,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     marginBottom: 10,
   },
   categoryRow: {
@@ -3371,11 +3432,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     marginTop: 8,
     marginBottom: 4,
   },
@@ -3409,7 +3470,7 @@ const styles = StyleSheet.create({
   },
   hydrationBarTrack: {
     height: 6,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 3,
     marginTop: 14,
     marginBottom: 10,
@@ -3417,7 +3478,7 @@ const styles = StyleSheet.create({
   },
   hydrationBarFill: {
     height: 6,
-    backgroundColor: "#0891b2",
+    backgroundColor: "#38bdf8",
     borderRadius: 3,
   },
   hydrationQuickRow: {
@@ -3432,9 +3493,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -3443,23 +3504,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   hydrationQuickText: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 12,
     fontWeight: "700",
   },
   hydrationQuickDivider: {
     width: 1,
     height: 20,
-    backgroundColor: "rgba(200, 218, 210, 0.6)",
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
     marginHorizontal: 4,
   },
   waterMiniBtn: {
     width: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3473,7 +3534,7 @@ const styles = StyleSheet.create({
   },
   hydrationTabsRow: {
     flexDirection: "row",
-    backgroundColor: "rgba(11, 22, 18, 0.06)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderRadius: 12,
     padding: 4,
     marginBottom: 16,
@@ -3497,7 +3558,8 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   hydrationTabBtnTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
+    fontWeight: "800",
   },
   reservoirHeroCard: {
     backgroundColor: THEME.colors.cardBg,
@@ -3570,21 +3632,21 @@ const styles = StyleSheet.create({
   },
   reservoirGaugeTrack: {
     height: 8,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 4,
     overflow: "hidden",
   },
   reservoirGaugeFill: {
     height: 8,
-    backgroundColor: "#0891b2",
+    backgroundColor: "#38bdf8",
     borderRadius: 4,
   },
   hydrationSectionBox: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   hydrationSectionHeader: {
     flexDirection: "row",
@@ -3608,11 +3670,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     padding: 10,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   beverageChipIcon: {
     fontSize: 20,
@@ -3634,12 +3696,12 @@ const styles = StyleSheet.create({
   },
   containerPresetCard: {
     width: "31%",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 10,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   presetIcon: {
     fontSize: 24,
@@ -3677,12 +3739,12 @@ const styles = StyleSheet.create({
   cupMatrixItem: {
     width: "18%",
     aspectRatio: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   cupMatrixItemFilled: {
     backgroundColor: "rgba(8, 145, 178, 0.15)",
@@ -3700,9 +3762,9 @@ const styles = StyleSheet.create({
   },
   customVolChip: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: 10,
     paddingVertical: 8,
     alignItems: "center",
@@ -3728,11 +3790,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     padding: 10,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   hydrationEntryLeft: {
     flexDirection: "row",
@@ -3759,7 +3821,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   hydrationEntryAmount: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 13,
     fontWeight: "800",
   },
@@ -3785,12 +3847,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   hydrationCardReminderText: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 11,
     fontWeight: "700",
   },
   hydrationCardReminderAction: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 11,
     fontWeight: "800",
   },
@@ -3808,12 +3870,12 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   hydrationQuickStripText: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 12,
     fontWeight: "700",
   },
   hydrationQuickStripAction: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 11,
     fontWeight: "800",
   },
@@ -3862,7 +3924,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "rgba(200, 218, 210, 0.4)",
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
   },
   hydrationStationLabel: {
     fontSize: 10,
@@ -3880,14 +3942,14 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.5)",
-    backgroundColor: "#ffffff",
+    borderColor: "rgba(255, 255, 255, 0.1)",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     alignItems: "center",
     justifyContent: "center",
   },
   hydrationStationChipActive: {
-    backgroundColor: "#0891b2",
-    borderColor: "#0891b2",
+    backgroundColor: "#38bdf8",
+    borderColor: "#38bdf8",
   },
   hydrationStationChipText: {
     fontSize: 11,
@@ -3895,7 +3957,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.cardTextSecondary,
   },
   hydrationStationChipTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
     fontWeight: "900",
   },
   hydrationStationFooter: {
@@ -3923,7 +3985,7 @@ const styles = StyleSheet.create({
   hydrationStationTestBtnText: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#0891b2",
+    color: "#38bdf8",
   },
   roadmapIntroBox: {
     flexDirection: "row",
@@ -3957,7 +4019,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   roadmapTime: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 12,
     fontWeight: "800",
   },
@@ -3970,7 +4032,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(8, 145, 178, 0.3)",
   },
   roadmapMlText: {
-    color: "#0891b2",
+    color: "#38bdf8",
     fontSize: 11,
     fontWeight: "800",
   },
@@ -4034,11 +4096,11 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   permissionCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 24,
     padding: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     marginBottom: 14,
   },
   permissionTitle: {
@@ -4076,16 +4138,16 @@ const styles = StyleSheet.create({
     borderColor: "rgba(168, 85, 247, 0.3)",
   },
   permissionBtnSecondaryText: {
-    color: "#7e22ce",
+    color: "#c084fc",
     fontSize: 11,
     fontWeight: "800",
   },
   emptyCategoryCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 24,
     padding: 14,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     marginBottom: 10,
     alignItems: "center",
   },
@@ -4121,9 +4183,9 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 9,
     borderRadius: 12,
-    backgroundColor: "rgba(11, 22, 18, 0.06)",
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
     borderWidth: 1,
-    borderColor: "rgba(11, 22, 18, 0.12)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   wellbeingTabBtnActive: {
     backgroundColor: THEME.colors.accentTeal,
@@ -4135,7 +4197,8 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   wellbeingTabBtnTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
+    fontWeight: "800",
   },
   tabBadgeLiveDot: {
     width: 6,
@@ -4146,9 +4209,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     borderRadius: 14,
     padding: 12,
     marginTop: 8,
@@ -4303,11 +4366,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   presetCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.55)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
   presetCardTitle: {
     color: THEME.colors.cardTextPrimary,
@@ -4329,11 +4392,11 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   distractionList: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 10,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     gap: 6,
   },
   distractionRow: {
@@ -4362,17 +4425,17 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 6,
     borderWidth: 1.5,
-    borderColor: "rgba(200, 218, 210, 0.9)",
+    borderColor: "rgba(255, 255, 255, 0.14)",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
   },
   historyList: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     gap: 8,
   },
   historyRow: {
@@ -4381,7 +4444,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(200, 218, 210, 0.35)",
+    borderBottomColor: "rgba(255, 255, 255, 0.07)",
   },
   historyTitle: {
     color: THEME.colors.cardTextPrimary,
@@ -4406,11 +4469,11 @@ const styles = StyleSheet.create({
   },
   bedtimeBox: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
     alignItems: "center",
     gap: 4,
   },
@@ -4472,7 +4535,7 @@ const styles = StyleSheet.create({
     color: THEME.colors.cardTextPrimary,
   },
   breathingPill: {
-    color: "#0284c7",
+    color: "#38bdf8",
     fontSize: 12,
     fontWeight: "700",
     marginTop: 6,
@@ -4486,7 +4549,7 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.accentTeal,
   },
   breathingDismissText: {
-    color: "#ffffff",
+    color: "#050b08",
     fontSize: 13,
     fontWeight: "800",
   },
@@ -4529,9 +4592,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 10,
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.7)",
+    borderColor: "rgba(255, 255, 255, 0.1)",
   },
   reflectionChipActive: {
     backgroundColor: THEME.colors.accentTeal,
@@ -4543,7 +4606,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   reflectionChipTextActive: {
-    color: "#ffffff",
+    color: "#050b08",
     fontWeight: "700",
   },
   syncSmallBtn: {
@@ -4565,11 +4628,11 @@ const styles = StyleSheet.create({
   realAppRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#ffffff",
+    backgroundColor: "rgba(6, 15, 12, 0.72)",
     padding: 10,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.6)",
+    borderColor: "rgba(255, 255, 255, 0.09)",
   },
   realAppIcon: {
     width: 32,
@@ -4602,7 +4665,7 @@ const styles = StyleSheet.create({
   },
   realAppTrack: {
     height: 4,
-    backgroundColor: "rgba(180, 205, 195, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
     borderRadius: 2,
     marginTop: 6,
     overflow: "hidden",
