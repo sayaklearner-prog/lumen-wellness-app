@@ -33,11 +33,14 @@ import {
 import { authService } from "@/services/authService";
 import { sheetsTelemetryService } from "@/services/sheetsTelemetryService";
 import { AmbientAtmosphere } from "@/components/AmbientAtmosphere";
-import { AnimatedProgressCircle } from "@/components/HealthRings";
+import {
+  BackdropTelemetryWave,
+  CoverShowcaseStage,
+  COVER_SHOWCASE_MODULES,
+} from "@/components/auth/CoverShowcaseStage";
 import { FadeGlideView } from "@/components/motion/FadeGlideView";
 import { PressableScale } from "@/components/motion/PressableScale";
 import { SplashDotRing } from "@/components/motion/SplashDotRing";
-import Svg, { Defs, RadialGradient, LinearGradient, Stop, Rect, Circle } from "react-native-svg";
 import {
   ArrowRight,
   ShieldCheck,
@@ -48,239 +51,10 @@ import {
   AlertCircle,
   Lock,
   Sparkles,
-  Activity,
-  Watch,
-  CalendarDays,
   Compass,
 } from "lucide-react-native";
 
 const IS_WEB = Platform.OS === "web";
-
-const COVER_HIGHLIGHTS = [
-  {
-    id: "score",
-    badge: "UNIFIED SCORE",
-    title: "5-Pillar Daily Health Digest",
-    desc: "Live synthesis of nutrition, movement, sleep recovery, hydration, and mindful screen balance.",
-    accent: "#10b981",
-    bg: "rgba(16, 185, 129, 0.14)",
-    icon: "activity" as const,
-  },
-  {
-    id: "watch",
-    badge: "50HZ BIO-WATCH",
-    title: "Real-Time Motion & BLE Telemetry",
-    desc: "24/7 hardware step tracking, exertion zones, cadence, and BLE wearable sync in one watch dial.",
-    accent: "#34d399",
-    bg: "rgba(52, 211, 153, 0.14)",
-    icon: "watch" as const,
-  },
-  {
-    id: "coach",
-    badge: "GEMINI + PLANNER",
-    title: "Schedule-Aware AI Coaching",
-    desc: "AI Coach reads your Google Calendar & Health Planner to recommend habits around your busy day.",
-    accent: "#38bdf8",
-    bg: "rgba(56, 189, 248, 0.14)",
-    icon: "calendar" as const,
-  },
-  {
-    id: "shield",
-    badge: "WELLBEING + SAFETY",
-    title: "UsageStats Focus & Clinical Shield",
-    desc: "Exact Android screen session buckets, DND focus blocks, emergency ICE ID & medication alerts.",
-    accent: "#a855f7",
-    bg: "rgba(168, 85, 247, 0.14)",
-    icon: "shield" as const,
-  },
-];
-
-function renderHighlightIcon(kind: "activity" | "watch" | "calendar" | "shield", color: string) {
-  switch (kind) {
-    case "activity":
-      return <Activity size={17} color={color} />;
-    case "watch":
-      return <Watch size={17} color={color} />;
-    case "calendar":
-      return <CalendarDays size={17} color={color} />;
-    case "shield":
-      return <ShieldCheck size={17} color={color} />;
-  }
-}
-
-function BioCoreCrest({ compact }: { compact: boolean }) {
-  const size = compact ? 156 : 182;
-  const center = size / 2;
-  const haloAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(haloAnim, {
-          toValue: 1,
-          duration: 2200,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: !IS_WEB,
-        }),
-        Animated.timing(haloAnim, {
-          toValue: 0,
-          duration: 2200,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: !IS_WEB,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [haloAnim]);
-
-  const haloScale = haloAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.97, 1.04],
-  });
-  const haloOpacity = haloAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.45, 0.85],
-  });
-
-  const r1 = compact ? 66 : 78;
-  const r2 = compact ? 54 : 64;
-  const r3 = compact ? 42 : 50;
-  const iconBoxSize = compact ? 58 : 68;
-
-  return (
-    <View style={styles.crestWrapper}>
-      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.crestHaloAura,
-            {
-              width: size + 26,
-              height: size + 26,
-              borderRadius: (size + 26) / 2,
-              opacity: haloOpacity,
-              transform: [{ scale: haloScale }],
-            },
-          ]}
-        />
-
-        <Svg width={size} height={size}>
-          <Defs>
-            <RadialGradient id="bioCoreGlow" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#10b981" stopOpacity="0.28" />
-              <Stop offset="65%" stopColor="#06b6d4" stopOpacity="0.08" />
-              <Stop offset="100%" stopColor="#050b08" stopOpacity="0" />
-            </RadialGradient>
-            <LinearGradient id="crestMoveGrad" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0%" stopColor="#f43f5e" />
-              <Stop offset="100%" stopColor="#fb923c" />
-            </LinearGradient>
-            <LinearGradient id="crestBioGrad" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0%" stopColor="#10b981" />
-              <Stop offset="100%" stopColor="#34d399" />
-            </LinearGradient>
-            <LinearGradient id="crestFocusGrad" x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0%" stopColor="#06b6d4" />
-              <Stop offset="100%" stopColor="#38bdf8" />
-            </LinearGradient>
-          </Defs>
-
-          <Circle cx={center} cy={center} r={size / 2} fill="url(#bioCoreGlow)" />
-
-          {/* Outer precision chronograph tick ring */}
-          <Circle
-            cx={center}
-            cy={center}
-            r={r1 + 8}
-            stroke="rgba(52, 211, 153, 0.24)"
-            strokeWidth={1.5}
-            strokeDasharray="1.5 7"
-            fill="none"
-          />
-
-          {/* Track rings */}
-          <Circle cx={center} cy={center} r={r1} stroke="rgba(244, 63, 94, 0.14)" strokeWidth={6} fill="none" />
-          <Circle cx={center} cy={center} r={r2} stroke="rgba(16, 185, 129, 0.16)" strokeWidth={6} fill="none" />
-          <Circle cx={center} cy={center} r={r3} stroke="rgba(56, 189, 248, 0.14)" strokeWidth={5.5} fill="none" />
-
-          {/* Animated cascading concentric arcs */}
-          <AnimatedProgressCircle
-            cx={center}
-            cy={center}
-            r={r1}
-            stroke="url(#crestMoveGrad)"
-            strokeWidth={6}
-            percentage={78}
-            delay={40}
-            duration={780}
-            replayKey="welcome-crest"
-          />
-          <AnimatedProgressCircle
-            cx={center}
-            cy={center}
-            r={r2}
-            stroke="url(#crestBioGrad)"
-            strokeWidth={6}
-            percentage={89}
-            delay={180}
-            duration={780}
-            replayKey="welcome-crest"
-          />
-          <AnimatedProgressCircle
-            cx={center}
-            cy={center}
-            r={r3}
-            stroke="url(#crestFocusGrad)"
-            strokeWidth={5.5}
-            percentage={72}
-            delay={320}
-            duration={780}
-            replayKey="welcome-crest"
-          />
-        </Svg>
-
-        {/* Official Glowing Emerald Emblem Center */}
-        <View
-          style={[
-            styles.crestEmblemBox,
-            {
-              width: iconBoxSize,
-              height: iconBoxSize,
-              borderRadius: iconBoxSize / 2,
-            },
-          ]}
-        >
-          <Image
-            source={require("../../assets/icon.png")}
-            style={{
-              width: iconBoxSize - 6,
-              height: iconBoxSize - 6,
-              borderRadius: (iconBoxSize - 6) / 2,
-            }}
-            resizeMode="cover"
-          />
-        </View>
-      </View>
-
-      {/* Compact Live System Badges */}
-      <View style={styles.crestBadgeStrip}>
-        <View style={styles.crestChip}>
-          <View style={[styles.crestChipDot, { backgroundColor: "#10b981" }]} />
-          <Text style={styles.crestChipText}>50Hz Motion</Text>
-        </View>
-        <View style={styles.crestChip}>
-          <View style={[styles.crestChipDot, { backgroundColor: "#38bdf8" }]} />
-          <Text style={styles.crestChipText}>Gemini AI</Text>
-        </View>
-        <View style={styles.crestChip}>
-          <View style={[styles.crestChipDot, { backgroundColor: "#a855f7" }]} />
-          <Text style={styles.crestChipText}>UsageStats</Text>
-        </View>
-      </View>
-    </View>
-  );
-}
 
 export default function WelcomeScreen() {
   const router = useRouter();
@@ -619,17 +393,21 @@ export default function WelcomeScreen() {
     router.replace("/(tabs)");
   };
 
-  // Auto-advance showcase carousel smoothly every 4.2s unless paused or modal open
+  // Auto-advance showcase modules smoothly every 4.5s unless paused or modal open
+  const pauseAutoCycle = useCallback(() => {
+    autoPausedUntilRef.current = Date.now() + 8000;
+  }, []);
+
   useEffect(() => {
     const timer = setInterval(() => {
       if (showOtpModal || isSigningInGoogle) return;
       if (Date.now() < autoPausedUntilRef.current) return;
       setActiveSlide((prev) => {
-        const next = (prev + 1) % COVER_HIGHLIGHTS.length;
+        const next = (prev + 1) % COVER_SHOWCASE_MODULES.length;
         carouselRef.current?.scrollTo({ x: next * snapStep, animated: true });
         return next;
       });
-    }, 4200);
+    }, 4500);
     return () => clearInterval(timer);
   }, [showOtpModal, isSigningInGoogle, snapStep]);
 
@@ -639,7 +417,7 @@ export default function WelcomeScreen() {
       if (snapStep <= 0) return;
       const idx = Math.max(
         0,
-        Math.min(COVER_HIGHLIGHTS.length - 1, Math.round(offsetX / snapStep))
+        Math.min(COVER_SHOWCASE_MODULES.length - 1, Math.round(offsetX / snapStep))
       );
       if (idx !== activeSlide) {
         setActiveSlide(idx);
@@ -650,7 +428,7 @@ export default function WelcomeScreen() {
 
   const jumpToSlide = (idx: number) => {
     triggerHaptic();
-    autoPausedUntilRef.current = Date.now() + 6000;
+    pauseAutoCycle();
     setActiveSlide(idx);
     carouselRef.current?.scrollTo({ x: idx * snapStep, animated: true });
   };
@@ -658,19 +436,10 @@ export default function WelcomeScreen() {
   return (
     <View style={styles.container}>
       {/* ========================================================= */}
-      {/* OBSIDIAN BIO-OS ATMOSPHERIC CANVAS                        */}
+      {/* OBSIDIAN BIO-OS ATMOSPHERIC CANVAS + TELEMETRY WAVE       */}
       {/* ========================================================= */}
       <AmbientAtmosphere variant="dashboard" />
-      <Svg width="100%" height="100%" style={StyleSheet.absoluteFillObject} pointerEvents="none">
-        <Defs>
-          <RadialGradient id="welcomeTopAura" cx="50%" cy="28%" r="58%">
-            <Stop offset="0%" stopColor="#10b981" stopOpacity="0.18" />
-            <Stop offset="55%" stopColor="#0e3a2f" stopOpacity="0.10" />
-            <Stop offset="100%" stopColor="#050b08" stopOpacity="0" />
-          </RadialGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill="url(#welcomeTopAura)" />
-      </Svg>
+      <BackdropTelemetryWave />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -691,12 +460,9 @@ export default function WelcomeScreen() {
               style={styles.topBrandIcon}
               resizeMode="cover"
             />
-            <View>
-              <View style={styles.brandTitleRow}>
-                <Text style={styles.luxuryBrandTitle}>LUMEN OS</Text>
-                <View style={styles.brandDot} />
-              </View>
-              <Text style={styles.topBrandSub}>BIO-INTELLIGENCE PLATFORM</Text>
+            <View style={styles.brandTitleRow}>
+              <Text style={styles.luxuryBrandTitle}>LUMEN OS</Text>
+              <View style={styles.brandDot} />
             </View>
           </View>
 
@@ -710,86 +476,36 @@ export default function WelcomeScreen() {
           </PressableScale>
         </View>
 
-        {/* Centerpiece: Glowing Emblem inside Concentric Health Rings + Clinical Headline */}
+        {/* Editorial Left-Aligned Bio-OS Hero */}
         <FadeGlideView triggerKey="welcome-hero" duration={260} distance={10}>
-          <View style={[styles.heroBlock, isCompactHeight && { gap: 10 }]}>
-            <BioCoreCrest compact={isCompactHeight} />
-
-            <View style={styles.heroHeadlineWrap}>
-              <Text style={[styles.heroHeadline, isCompactHeight && { fontSize: 25, lineHeight: 30 }]}>
-                Your Daily{" "}
-                <Text style={styles.heroHeadlineAccent}>Bio-Intelligence OS</Text>
-              </Text>
-              <Text style={styles.heroSubheadline}>
-                Precision biomarkers, 50Hz motion telemetry, schedule-aware AI coaching & mindful screen protection.
-              </Text>
+          <View style={[styles.heroBlock, isCompactHeight && { gap: 6 }]}>
+            <View style={styles.heroEyebrowRow}>
+              <View style={styles.heroEyebrowDot} />
+              <Text style={styles.heroEyebrowText}>LUMEN BIO-OS • TELEMETRY</Text>
             </View>
+            <Text style={[styles.heroHeadline, isCompactHeight && { fontSize: 25, lineHeight: 29 }]}>
+              Your body&apos;s{" "}
+              <Text style={styles.heroHeadlineAccent}>operating system.</Text>
+            </Text>
+            <Text style={[styles.heroSubheadline, isCompactHeight && { fontSize: 12.5, lineHeight: 17.5 }]}>
+              Real-time biometrics, local sensor intelligence, and calm clinical clarity in one private workspace.
+            </Text>
           </View>
         </FadeGlideView>
 
-        {/* Swipeable 4-Card Feature Showcase Carousel */}
-        <View style={styles.carouselSection}>
-          <ScrollView
-            ref={carouselRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            decelerationRate="fast"
-            snapToInterval={snapStep}
-            snapToAlignment="start"
-            scrollEventThrottle={32}
-            style={IS_WEB ? ({ scrollSnapType: "x mandatory" } as any) : undefined}
-            onScrollBeginDrag={() => {
-              autoPausedUntilRef.current = Date.now() + 6500;
-            }}
-            onScroll={handleCarouselScroll}
-            contentContainerStyle={styles.carouselTrack}
-          >
-            {COVER_HIGHLIGHTS.map((item) => (
-              <View
-                key={item.id}
-                style={[
-                  styles.featureCard,
-                  { width: cardWidth, marginRight: cardGap },
-                  IS_WEB ? ({ scrollSnapAlign: "start" } as any) : undefined,
-                ]}
-              >
-                <View style={[styles.featureIconBadge, { backgroundColor: item.bg, borderColor: item.accent + "45" }]}>
-                  {renderHighlightIcon(item.icon, item.accent)}
-                </View>
-                <View style={styles.featureCopyCol}>
-                  <Text style={[styles.featureOverline, { color: item.accent }]} numberOfLines={1}>
-                    {item.badge}
-                  </Text>
-                  <Text style={styles.featureTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.featureDesc} numberOfLines={2}>
-                    {item.desc}
-                  </Text>
-                </View>
-              </View>
-            ))}
-          </ScrollView>
-
-          {/* Animated Pagination Indicator Dots */}
-          <View style={styles.dotsRow}>
-            {COVER_HIGHLIGHTS.map((item, idx) => {
-              const isActive = idx === activeSlide;
-              return (
-                <Pressable
-                  key={item.id}
-                  hitSlop={8}
-                  onPress={() => jumpToSlide(idx)}
-                  accessibilityLabel={`Show feature ${idx + 1}`}
-                  style={[
-                    styles.carouselDot,
-                    isActive && styles.carouselDotActive,
-                  ]}
-                />
-              );
-            })}
-          </View>
-        </View>
+        {/* Interactive 4-Module Live App Preview Stage */}
+        <CoverShowcaseStage
+          activeSlide={activeSlide}
+          cardWidth={cardWidth}
+          snapStep={snapStep}
+          cardGap={cardGap}
+          horizontalInset={0}
+          compact={isCompactHeight}
+          carouselRef={carouselRef}
+          onSelectTab={jumpToSlide}
+          onCarouselScroll={handleCarouselScroll}
+          onUserInteract={pauseAutoCycle}
+        />
 
         {/* Bottom Auth Dock: Get Started + Google Sign-In + Clean Footer Row */}
         <View style={styles.bottomActionContainer}>
@@ -837,6 +553,10 @@ export default function WelcomeScreen() {
               <Text style={styles.guestFooterText}>Explore as Guest</Text>
             </Pressable>
           </View>
+
+          <Text style={styles.privacyCaption}>
+            Local SQLite privacy • Optional Google Calendar sync
+          </Text>
         </View>
       </ScrollView>
 
@@ -1157,9 +877,12 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
+    width: "100%",
+    maxWidth: 460,
+    alignSelf: "center",
     paddingHorizontal: 20,
     justifyContent: "space-between",
-    gap: 16,
+    gap: 14,
   },
 
   // Top Minimalist Obsidian Header
@@ -1174,11 +897,11 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   topBrandIcon: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.35)",
+    borderColor: "rgba(52, 211, 153, 0.32)",
   },
   brandTitleRow: {
     flexDirection: "row",
@@ -1186,24 +909,17 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   luxuryBrandTitle: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: "900",
     color: "#ffffff",
-    letterSpacing: 2.2,
+    letterSpacing: 1.9,
     textTransform: "uppercase",
-  },
-  topBrandSub: {
-    fontSize: 8.5,
-    fontWeight: "700",
-    color: "#10b981",
-    letterSpacing: 1.4,
-    marginTop: 1,
   },
   brandDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#10b981",
+    backgroundColor: "#34d399",
     shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.9,
@@ -1211,9 +927,9 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   topSignInPill: {
-    backgroundColor: "rgba(255, 255, 255, 0.07)",
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.30)",
+    borderColor: "rgba(255, 255, 255, 0.14)",
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
@@ -1225,75 +941,35 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
 
-  // Bio-Core Crest & Hero Headline
+  // Editorial Left-Aligned Bio-OS Hero
   heroBlock: {
-    alignItems: "center",
-    gap: 14,
+    alignItems: "flex-start",
+    gap: 8,
   },
-  crestWrapper: {
-    alignItems: "center",
-    gap: 10,
-  },
-  crestHaloAura: {
-    position: "absolute",
-    backgroundColor: "rgba(16, 185, 129, 0.08)",
-    borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.16)",
-  },
-  crestEmblemBox: {
-    position: "absolute",
-    backgroundColor: "#06140e",
-    borderWidth: 1.5,
-    borderColor: "rgba(52, 211, 153, 0.45)",
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#10b981",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.45,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-  crestBadgeStrip: {
+  heroEyebrowRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    flexWrap: "wrap",
     gap: 7,
   },
-  crestChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(10, 24, 19, 0.9)",
-    borderWidth: 1,
-    borderColor: "rgba(200, 218, 210, 0.14)",
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
+  heroEyebrowDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#34d399",
   },
-  crestChipDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-  },
-  crestChipText: {
-    color: "#cbd5e1",
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.2,
-  },
-  heroHeadlineWrap: {
-    alignItems: "center",
-    paddingHorizontal: 6,
-    gap: 6,
+  heroEyebrowText: {
+    fontSize: 10.5,
+    fontWeight: "800",
+    color: "#34d399",
+    letterSpacing: 1.8,
   },
   heroHeadline: {
     fontSize: 28,
     fontWeight: "900",
-    color: "#ffffff",
+    color: "#f8fafc",
     lineHeight: 33,
-    letterSpacing: -0.7,
-    textAlign: "center",
+    letterSpacing: -0.9,
+    textAlign: "left",
   },
   heroHeadlineAccent: {
     color: "#34d399",
@@ -1303,75 +979,8 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: "#94a3b8",
     lineHeight: 19,
-    textAlign: "center",
-    maxWidth: 340,
-  },
-
-  // 4-Card Auto-Advancing Feature Carousel
-  carouselSection: {
-    width: "100%",
-    gap: 10,
-  },
-  carouselTrack: {
-    paddingRight: 4,
-  },
-  featureCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    backgroundColor: "rgba(9, 22, 17, 0.92)",
-    borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.24)",
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
-  featureIconBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  featureCopyCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  featureOverline: {
-    fontSize: 9.5,
-    fontWeight: "900",
-    letterSpacing: 0.8,
-  },
-  featureTitle: {
-    color: "#f8fafc",
-    fontSize: 14,
-    fontWeight: "800",
-    letterSpacing: -0.2,
-  },
-  featureDesc: {
-    color: "#94a3b8",
-    fontSize: 11.5,
-    lineHeight: 15.5,
-    fontWeight: "500",
-  },
-  dotsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  carouselDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "rgba(148, 163, 184, 0.35)",
-  },
-  carouselDotActive: {
-    width: 22,
-    backgroundColor: "#10b981",
+    textAlign: "left",
+    maxWidth: "96%",
   },
 
   // Bottom Action Container & Buttons
@@ -1388,6 +997,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.35)",
+    borderTopColor: "rgba(167, 243, 208, 0.68)",
     shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.35,
@@ -1401,31 +1013,34 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   arrowCircleNew: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: "#ffffff",
     alignItems: "center",
     justifyContent: "center",
   },
   coverGoogleBtnNew: {
-    height: 50,
-    backgroundColor: "#ffffff",
-    borderRadius: 25,
+    height: 48,
+    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
+    borderTopColor: "rgba(255, 255, 255, 0.25)",
     paddingHorizontal: 20,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 12,
+    gap: 11,
     shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 6,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 4,
   },
   coverGoogleBtnTextNew: {
-    color: "#0b1612",
-    fontSize: 15,
+    color: "#f8fafc",
+    fontSize: 14.5,
     fontWeight: "700",
     letterSpacing: -0.2,
   },
@@ -1434,7 +1049,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 12,
-    paddingTop: 4,
+    paddingTop: 2,
+  },
+  privacyCaption: {
+    textAlign: "center",
+    fontSize: 10.5,
+    fontWeight: "500",
+    color: "rgba(148, 163, 184, 0.62)",
+    letterSpacing: 0.1,
+    marginTop: 1,
   },
   signInPromptText: {
     color: "rgba(255, 255, 255, 0.72)",
