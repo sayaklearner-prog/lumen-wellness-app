@@ -15,6 +15,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import {
   Activity,
@@ -349,19 +350,27 @@ export default function HealthCalendarScreen() {
     [calendarEligible, gcalConn]
   );
 
+  const isFocused = useIsFocused();
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
+
+  const selectedDateRef = useRef(selectedDateKey);
+  selectedDateRef.current = selectedDateKey;
+
   const loadLocalCalendarState = useCallback(async () => {
     const startKey = gridData.rangeStart;
     const endKey = gridData.rangeEnd;
+    const activeDate = selectedDateRef.current;
 
     try {
-      const [elig, prof, conn, tasks, events, records, todaySnap] = await Promise.all([
+      const [elig, prof, conn, tasks, events, records, activeSnap] = await Promise.all([
         isEligibleForGoogleCalendar(),
         getProfileState().catch(() => null),
         getCalendarConnection().catch(() => null),
         getPlannerTasksForRange(startKey, endKey, false).catch(() => [] as PlannerTaskRecord[]),
         getCachedGcalEventsForRange(startKey, endKey).catch(() => [] as CachedGcalEventRecord[]),
         getDailyHealthRecordsForRange(startKey, endKey).catch(() => [] as DailyHealthRecord[]),
-        computeAndSaveDailySnapshot(selectedDateKey).catch(() => null),
+        computeAndSaveDailySnapshot(activeDate).catch(() => null),
       ]);
 
       setCalendarEligible(elig.eligible);
@@ -373,17 +382,41 @@ export default function HealthCalendarScreen() {
 
       const hMap: Record<string, DailyHealthRecord> = {};
       for (const r of records) hMap[r.date] = r;
-      if (todaySnap) {
-        hMap[todaySnap.date] = todaySnap;
-        setSelectedSnapshot(todaySnap);
+      if (activeSnap) {
+        hMap[activeSnap.date] = activeSnap;
+        setSelectedSnapshot(activeSnap);
       } else {
-        setSelectedSnapshot(hMap[selectedDateKey] || null);
+        setSelectedSnapshot(hMap[activeDate] || null);
       }
       setMonthHealthMap(hMap);
     } catch (err) {
       console.warn("loadLocalCalendarState error:", err);
     }
-  }, [gridData.rangeStart, gridData.rangeEnd, selectedDateKey]);
+  }, [gridData.rangeStart, gridData.rangeEnd]);
+
+  // Update selected day snapshot lazily on day tap without re-fetching month or syncing GCal
+  useEffect(() => {
+    const existing = monthHealthMap[selectedDateKey];
+    if (existing && selectedDateKey !== todayKey) {
+      setSelectedSnapshot(existing);
+      return;
+    }
+    let active = true;
+    computeAndSaveDailySnapshot(selectedDateKey)
+      .then((snap) => {
+        if (!active) return;
+        if (snap) {
+          setSelectedSnapshot(snap);
+          setMonthHealthMap((prev) => ({ ...prev, [snap.date]: snap }));
+        } else {
+          setSelectedSnapshot(existing || null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedDateKey, todayKey]);
 
   const triggerSync = useCallback(
     async (silentIfDisconnected: boolean = false) => {
@@ -415,7 +448,7 @@ export default function HealthCalendarScreen() {
         const res = await runFullCalendarSync(
           gridData.rangeStart,
           gridData.rangeEnd,
-          selectedDateKey
+          selectedDateRef.current
         );
         await loadLocalCalendarState();
         if (res.tokenExpired) {
@@ -435,7 +468,7 @@ export default function HealthCalendarScreen() {
         setIsSyncing(false);
       }
     },
-    [gridData.rangeStart, gridData.rangeEnd, selectedDateKey, loadLocalCalendarState]
+    [gridData.rangeStart, gridData.rangeEnd, loadLocalCalendarState]
   );
 
   useFocusEffect(
@@ -531,10 +564,11 @@ export default function HealthCalendarScreen() {
 
   useEffect(() => {
     const unsubNutrition = subscribeNutritionChanges(() => {
+      if (!isFocusedRef.current) return;
       refreshLiveDigestSnapshot(true);
     });
     const unsubWatch = fitnessWatchSensor.subscribe(() => {
-      if (selectedDateKey !== todayKey) return;
+      if (!isFocusedRef.current || selectedDateKey !== todayKey) return;
       const now = Date.now();
       if (now - watchSnapshotThrottleRef.current < 3000) return;
       watchSnapshotThrottleRef.current = now;
@@ -548,7 +582,7 @@ export default function HealthCalendarScreen() {
         digestAutoPushTimerRef.current = null;
       }
     };
-  }, [selectedDateKey, todayKey, refreshLiveDigestSnapshot]);
+  }, [selectedDateKey, todayKey, isFocused, refreshLiveDigestSnapshot]);
 
   // Auto-dismiss transient status banner after 4.5s
   useEffect(() => {

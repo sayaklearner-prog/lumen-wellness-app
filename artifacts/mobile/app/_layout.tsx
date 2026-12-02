@@ -77,7 +77,7 @@ function SplashBrandLockup() {
         }}
       >
         <Image
-          source={require("../assets/icon.png")}
+          source={require("../assets/icon-ui.png")}
           style={{ width: 72, height: 72, borderRadius: 20, marginBottom: 16 }}
           resizeMode="cover"
         />

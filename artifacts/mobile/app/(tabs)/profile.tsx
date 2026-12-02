@@ -953,7 +953,7 @@ export default function SettingsScreen() {
             <Menu size={20} color="#10b981" />
           </Pressable>
           <Image
-            source={require("../../assets/icon.png")}
+            source={require("../../assets/icon-ui.png")}
             style={styles.headerLogo}
             resizeMode="cover"
           />

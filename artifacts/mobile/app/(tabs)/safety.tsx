@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -196,6 +196,11 @@ export default function SafetyScreen() {
     }, [router, showContactModal, showEmergencyCard, showQrModal])
   );
 
+  const isMedicalDirtyRef = useRef(false);
+  const medicalSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestMedicalRef = useRef<MedicalProfileData | null>(null);
+
   // Load Saved Contacts & Medical Profile from Local Persistent Engine & DB
   useEffect(() => {
     async function loadData() {
@@ -293,7 +298,10 @@ export default function SafetyScreen() {
           }
         } catch {}
 
-        setMedicalData(loadedMed);
+        if (!isMedicalDirtyRef.current) {
+          setMedicalData(loadedMed);
+          latestMedicalRef.current = loadedMed;
+        }
         if (storedMed) {
           try {
             const parsed = JSON.parse(storedMed);
@@ -322,30 +330,84 @@ export default function SafetyScreen() {
     }
   };
 
-  // Persist Medical Profile
-  const persistMedicalProfile = async (updated: MedicalProfileData) => {
-    setMedicalData(updated);
-    try {
-      const json = JSON.stringify(updated);
-      await storage.setItem("lumen_medical_profile", json);
-      await setKV("lumen_medical_profile", json);
-
-      // Also sync allergies & medications to backend user profile
-      await updateProfileMutation.mutateAsync({
-        data: {
-          allergies: updated.allergies,
-          medications: updated.medications,
-        } as any,
-      });
-      qc.invalidateQueries({ queryKey: getGetProfileQueryKey() });
-
-      setIsSavedBanner(true);
-      setTimeout(() => setIsSavedBanner(false), 3000);
-    } catch {
-      setIsSavedBanner(true);
-      setTimeout(() => setIsSavedBanner(false), 3000);
+  const flashSavedBanner = useCallback(() => {
+    setIsSavedBanner(true);
+    if (savedBannerTimerRef.current) {
+      clearTimeout(savedBannerTimerRef.current);
     }
-  };
+    savedBannerTimerRef.current = setTimeout(() => {
+      savedBannerTimerRef.current = null;
+      setIsSavedBanner(false);
+    }, 3000);
+  }, []);
+
+  const commitMedicalProfile = useCallback(
+    async (updated: MedicalProfileData) => {
+      try {
+        const json = JSON.stringify(updated);
+        await storage.setItem("lumen_medical_profile", json);
+        await setKV("lumen_medical_profile", json);
+
+        // Also sync allergies & medications to backend user profile
+        await updateProfileMutation.mutateAsync({
+          data: {
+            allergies: updated.allergies,
+            medications: updated.medications,
+          } as any,
+        });
+        qc.invalidateQueries({ queryKey: getGetProfileQueryKey() });
+      } catch {
+        // Local storage persistence failure handled gracefully
+      } finally {
+        if (latestMedicalRef.current === updated) {
+          isMedicalDirtyRef.current = false;
+        }
+        flashSavedBanner();
+      }
+    },
+    [flashSavedBanner, qc, updateProfileMutation]
+  );
+
+  // Persist Medical Profile (supports debounced keystroke batching)
+  const persistMedicalProfile = useCallback(
+    (updated: MedicalProfileData, debounceMs = 0) => {
+      isMedicalDirtyRef.current = true;
+      latestMedicalRef.current = updated;
+      setMedicalData(updated);
+
+      if (medicalSaveTimerRef.current) {
+        clearTimeout(medicalSaveTimerRef.current);
+        medicalSaveTimerRef.current = null;
+      }
+
+      if (debounceMs > 0) {
+        medicalSaveTimerRef.current = setTimeout(() => {
+          medicalSaveTimerRef.current = null;
+          if (latestMedicalRef.current) {
+            commitMedicalProfile(latestMedicalRef.current);
+          }
+        }, debounceMs);
+      } else {
+        commitMedicalProfile(updated);
+      }
+    },
+    [commitMedicalProfile]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (savedBannerTimerRef.current) {
+        clearTimeout(savedBannerTimerRef.current);
+      }
+      if (medicalSaveTimerRef.current) {
+        clearTimeout(medicalSaveTimerRef.current);
+        medicalSaveTimerRef.current = null;
+        if (latestMedicalRef.current) {
+          commitMedicalProfile(latestMedicalRef.current);
+        }
+      }
+    };
+  }, [commitMedicalProfile]);
 
   /**
    * DIRECT PHONE CALL DISPATCH
@@ -1061,7 +1123,7 @@ export default function SafetyScreen() {
                   placeholderTextColor="#64748b"
                   multiline
                   value={medicalData.emergencyNotes}
-                  onChangeText={(val) => persistMedicalProfile({ ...medicalData, emergencyNotes: val })}
+                  onChangeText={(val) => persistMedicalProfile({ ...medicalData, emergencyNotes: val }, 600)}
                 />
               </View>
             </View>
@@ -1079,7 +1141,7 @@ export default function SafetyScreen() {
                     placeholder="Doctor name"
                     placeholderTextColor="#64748b"
                     value={medicalData.physicianName}
-                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, physicianName: val })}
+                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, physicianName: val }, 600)}
                   />
                 </View>
                 <View style={{ flex: 1, minWidth: 120 }}>
@@ -1090,7 +1152,7 @@ export default function SafetyScreen() {
                     placeholderTextColor="#64748b"
                     keyboardType="phone-pad"
                     value={medicalData.physicianPhone}
-                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, physicianPhone: val })}
+                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, physicianPhone: val }, 600)}
                   />
                 </View>
               </View>
@@ -1115,7 +1177,7 @@ export default function SafetyScreen() {
                     placeholder="e.g. Memorial Trauma Center"
                     placeholderTextColor="#64748b"
                     value={medicalData.hospitalName}
-                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, hospitalName: val })}
+                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, hospitalName: val }, 600)}
                   />
                 </View>
                 <View style={{ flex: 1, minWidth: 120 }}>
@@ -1126,7 +1188,7 @@ export default function SafetyScreen() {
                     placeholderTextColor="#64748b"
                     keyboardType="phone-pad"
                     value={medicalData.hospitalPhone}
-                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, hospitalPhone: val })}
+                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, hospitalPhone: val }, 600)}
                   />
                 </View>
               </View>
@@ -1157,7 +1219,7 @@ export default function SafetyScreen() {
                     placeholder="e.g. BlueCross, Aetna"
                     placeholderTextColor="#64748b"
                     value={medicalData.insuranceProvider}
-                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, insuranceProvider: val })}
+                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, insuranceProvider: val }, 600)}
                   />
                 </View>
                 <View style={{ flex: 1, minWidth: 120 }}>
@@ -1167,7 +1229,7 @@ export default function SafetyScreen() {
                     placeholder="e.g. XEA-91823-01"
                     placeholderTextColor="#64748b"
                     value={medicalData.insurancePolicyId}
-                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, insurancePolicyId: val })}
+                    onChangeText={(val) => persistMedicalProfile({ ...medicalData, insurancePolicyId: val }, 600)}
                   />
                 </View>
               </View>

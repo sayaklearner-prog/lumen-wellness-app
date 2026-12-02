@@ -560,76 +560,75 @@ export interface FoodRecognitionResult {
 }
 
 /**
- * Prepares and compresses any image URI or data URL into a clean, lightweight base64 JPEG
- * (resizing to max 640px, ~28KB) to guarantee lightning-fast transmission to Google Gemini Vision.
+ * Compresses any image URI or data URL into a lightweight JPEG base64/dataUrl on Web/WebView
+ * so both Gemini Vision payloads and persisted thumbnails stay compact (~20-35KB).
  */
-export async function prepareImageForGemini(
-  uriOrDataUrl: string
-): Promise<{ base64: string; mimeType: string }> {
-  // If in browser / WebView with Canvas support:
+export async function compressImageDataUrl(
+  uriOrDataUrl: string,
+  maxDim = 640,
+  quality = 0.65
+): Promise<{ dataUrl: string; base64: string; mimeType: string }> {
   if (typeof document !== "undefined" && typeof window !== "undefined") {
     try {
-      const res = await new Promise<{ base64: string; mimeType: string }>((resolve, reject) => {
-        const img = new (window as any).Image();
-        
-        // CRITICAL FIX: NEVER set crossOrigin for data: or blob: URLs!
-        // Setting crossOrigin on data: URLs in Chrome/Android WebView triggers a CORS security violation!
-        if (uriOrDataUrl.startsWith("http://") || uriOrDataUrl.startsWith("https://")) {
-          img.crossOrigin = "anonymous";
-        }
+      const res = await new Promise<{ dataUrl: string; base64: string; mimeType: string }>(
+        (resolve, reject) => {
+          const img = new (window as any).Image();
 
-        const timeout = setTimeout(() => {
-          reject(new Error("Image loading into canvas timed out"));
-        }, 6000);
-
-        img.onload = () => {
-          clearTimeout(timeout);
-          try {
-            const maxDim = 640; // Optimal 640px delivers high-precision nutrition detection at <35KB (3x faster upload)
-            let width = img.naturalWidth || img.width || 800;
-            let height = img.naturalHeight || img.height || 600;
-            if (width > maxDim || height > maxDim) {
-              if (width > height) {
-                height = Math.round((height * maxDim) / width);
-                width = maxDim;
-              } else {
-                width = Math.round((width * maxDim) / height);
-                height = maxDim;
-              }
-            }
-            const canvas = document.createElement("canvas");
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext("2d");
-            if (!ctx) throw new Error("Could not create canvas 2d context");
-
-            // Fill solid background in case of transparent PNG/WebP
-            ctx.fillStyle = "#ffffff";
-            ctx.fillRect(0, 0, width, height);
-            ctx.drawImage(img, 0, 0, width, height);
-
-            // 0.65 JPEG quality guarantees compact payload (~28KB) for ultra-fast mobile upload
-            const compressedDataUrl = canvas.toDataURL("image/jpeg", 0.65);
-            const parts = compressedDataUrl.split(",");
-            resolve({
-              base64: parts[1] || "",
-              mimeType: "image/jpeg",
-            });
-          } catch (canvasErr) {
-            reject(canvasErr);
+          if (uriOrDataUrl.startsWith("http://") || uriOrDataUrl.startsWith("https://")) {
+            img.crossOrigin = "anonymous";
           }
-        };
 
-        img.onerror = (err: any) => {
-          clearTimeout(timeout);
-          reject(new Error("Failed to load image into canvas: " + err));
-        };
+          const timeout = setTimeout(() => {
+            reject(new Error("Image loading into canvas timed out"));
+          }, 6000);
 
-        img.src = uriOrDataUrl;
-        if (img.complete && (img.naturalWidth > 0 || img.width > 0)) {
-          img.onload();
+          img.onload = () => {
+            clearTimeout(timeout);
+            try {
+              let width = img.naturalWidth || img.width || 800;
+              let height = img.naturalHeight || img.height || 600;
+              if (width > maxDim || height > maxDim) {
+                if (width > height) {
+                  height = Math.round((height * maxDim) / width);
+                  width = maxDim;
+                } else {
+                  width = Math.round((width * maxDim) / height);
+                  height = maxDim;
+                }
+              }
+              const canvas = document.createElement("canvas");
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) throw new Error("Could not create canvas 2d context");
+
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, width, height);
+              ctx.drawImage(img, 0, 0, width, height);
+
+              const compressedDataUrl = canvas.toDataURL("image/jpeg", quality);
+              const parts = compressedDataUrl.split(",");
+              resolve({
+                dataUrl: compressedDataUrl,
+                base64: parts[1] || "",
+                mimeType: "image/jpeg",
+              });
+            } catch (canvasErr) {
+              reject(canvasErr);
+            }
+          };
+
+          img.onerror = (err: any) => {
+            clearTimeout(timeout);
+            reject(new Error("Failed to load image into canvas: " + err));
+          };
+
+          img.src = uriOrDataUrl;
+          if (img.complete && (img.naturalWidth > 0 || img.width > 0)) {
+            img.onload();
+          }
         }
-      });
+      );
 
       if (res && res.base64 && res.base64.length > 50) {
         return res;
@@ -639,14 +638,28 @@ export async function prepareImageForGemini(
     }
   }
 
-  // Fallback for data URL:
   if (uriOrDataUrl.startsWith("data:")) {
     const parts = uriOrDataUrl.split(",");
     const meta = parts[0];
     let mime = "image/jpeg";
     if (meta.includes("image/png")) mime = "image/png";
     else if (meta.includes("image/webp")) mime = "image/webp";
-    return { base64: parts[1] || "", mimeType: mime };
+    return { dataUrl: uriOrDataUrl, base64: parts[1] || "", mimeType: mime };
+  }
+
+  return { dataUrl: uriOrDataUrl, base64: uriOrDataUrl, mimeType: "image/jpeg" };
+}
+
+/**
+ * Prepares and compresses any image URI or data URL into a clean, lightweight base64 JPEG
+ * (resizing to max 640px, ~28KB) to guarantee lightning-fast transmission to Google Gemini Vision.
+ */
+export async function prepareImageForGemini(
+  uriOrDataUrl: string
+): Promise<{ base64: string; mimeType: string }> {
+  const compressed = await compressImageDataUrl(uriOrDataUrl, 640, 0.65);
+  if (compressed.dataUrl.startsWith("data:") || (typeof document !== "undefined" && !uriOrDataUrl.startsWith("blob:"))) {
+    return { base64: compressed.base64, mimeType: compressed.mimeType };
   }
 
   // Fallback for blob / web URI via fetch:
