@@ -136,7 +136,7 @@
     // Forward any OAuth credentials received on the root landing page to the dedicated auth callback handler
     (function() {
       var h = window.location.hash || window.location.search;
-      if (h && (h.indexOf("access_token") !== -1 || h.indexOf("id_token") !== -1)) {
+      if (h && (h.indexOf("access_token") !== -1 || h.indexOf("id_token") !== -1 || h.indexOf("code=") !== -1)) {
         window.location.replace("auth-callback.html" + h);
       }
     })();

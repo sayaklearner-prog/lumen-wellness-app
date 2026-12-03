@@ -80,7 +80,7 @@ import {
   disconnectGoogleCalendar,
   getCalendarConnection,
   getStoredGoogleUser,
-  isCalendarTokenValid,
+  hasPersistentCalendarSession,
   isEligibleForGoogleCalendar,
   saveCalendarConnection,
 } from "@/services/googleAuth";
@@ -347,7 +347,7 @@ export default function HealthCalendarScreen() {
   const watchSnapshotThrottleRef = useRef<number>(0);
 
   const tokenValid = useMemo(
-    () => calendarEligible && isCalendarTokenValid(gcalConn),
+    () => calendarEligible && hasPersistentCalendarSession(gcalConn),
     [calendarEligible, gcalConn]
   );
 
@@ -432,11 +432,11 @@ export default function HealthCalendarScreen() {
         return;
       }
       const conn = await getCalendarConnection();
-      if (!conn || !isCalendarTokenValid(conn)) {
+      if (!conn || !hasPersistentCalendarSession(conn)) {
         if (!silentIfDisconnected) {
           setStatusBanner({
             text: conn
-              ? "Google Calendar session expired (1h limit). Tap Reconnect to sync."
+              ? "Google Calendar authorization expired. Tap Reconnect to sync."
               : "Connect Google Calendar above to enable two-way sync.",
             tone: "warn",
           });
@@ -482,7 +482,7 @@ export default function HealthCalendarScreen() {
         if (
           conn &&
           conn.autoSyncDigest &&
-          isCalendarTokenValid(conn) &&
+          hasPersistentCalendarSession(conn) &&
           (!conn.lastSyncAt || Date.now() - new Date(conn.lastSyncAt).getTime() > 180000)
         ) {
           triggerSync(true);
@@ -516,7 +516,7 @@ export default function HealthCalendarScreen() {
     }, [router, showAiModal, showTaskModal])
   );
 
-  // Listen for Google Calendar OAuth connection completion (Android Deep Link / Web)
+  // Listen for Google Calendar OAuth completion & silent token refresh events
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onConnected = (e: any) => {
@@ -526,8 +526,15 @@ export default function HealthCalendarScreen() {
       setStatusBanner({ text: "Google Calendar connected! Running initial two-way sync...", tone: "ok" });
       triggerSync(true);
     };
+    const onSessionUpdated = (e: any) => {
+      setGcalConn(e?.detail ?? null);
+    };
     window.addEventListener("lumenCalendarConnected", onConnected);
-    return () => window.removeEventListener("lumenCalendarConnected", onConnected);
+    window.addEventListener("lumenCalendarSessionUpdated", onSessionUpdated);
+    return () => {
+      window.removeEventListener("lumenCalendarConnected", onConnected);
+      window.removeEventListener("lumenCalendarSessionUpdated", onSessionUpdated);
+    };
   }, [triggerSync]);
 
   // Simultaneous live Daily Health Digest sync across Home Dashboard, Watch Sensor, Nutrition & 'Lumen Health'
@@ -644,7 +651,7 @@ export default function HealthCalendarScreen() {
       }
       const storedGoogle = await getStoredGoogleUser();
       const loginHint = gcalConn?.connectedEmail || storedGoogle?.email;
-      const authUrl = buildGoogleCalendarOAuthUrl(loginHint);
+      const authUrl = await buildGoogleCalendarOAuthUrl(loginHint);
 
       if (Platform.OS === "web" && typeof window !== "undefined") {
         if (isRunningInCapacitor()) {
@@ -1223,7 +1230,9 @@ export default function HealthCalendarScreen() {
                   Session Expired ({gcalConn.connectedEmail})
                 </Text>
                 <Text style={styles.gcalExpiredSub}>
-                  Tap Reconnect to refresh 2-way Google Calendar & 'Lumen Health' sync.
+                  {gcalConn.needsReconnect
+                    ? "Google Calendar permission expired or was revoked. Tap Reconnect to resume sync."
+                    : "Upgrade to persistent Google Calendar sync by tapping Reconnect once."}
                 </Text>
               </View>
               <PressableScale

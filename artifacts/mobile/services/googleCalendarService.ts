@@ -11,8 +11,9 @@ import {
 } from "./db";
 import { computeAndSaveDailySnapshot } from "./dailyHealthMetrics";
 import {
+  GcalRefreshRevokedError,
   GoogleCalendarConnection,
-  getCalendarConnection,
+  ensureValidCalendarConnection,
   isCalendarTokenValid,
   saveCalendarConnection,
 } from "./googleAuth";
@@ -83,16 +84,15 @@ function parseTaskDateTimeBounds(
   };
 }
 
-async function gcalRequest<T = any>(
+async function gcalFetchRaw(
   accessToken: string,
   path: string,
   init: RequestInit = {}
-): Promise<T> {
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
-
   try {
-    const res = await fetch(`${GCAL_API_BASE}${path}`, {
+    return await fetch(`${GCAL_API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
       headers: {
@@ -101,43 +101,81 @@ async function gcalRequest<T = any>(
         ...(init.headers || {}),
       },
     });
-
-    if (res.status === 401 || res.status === 403) {
-      let msg = "Google Calendar authorization expired or insufficient permissions.";
-      try {
-        const errBody = await res.json();
-        if (errBody?.error?.message) msg = errBody.error.message;
-      } catch {}
-      throw new GcalAuthExpiredError(msg);
-    }
-
-    if (res.status === 204) {
-      return undefined as T;
-    }
-
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`;
-      try {
-        const body = await res.json();
-        detail = body?.error?.message || detail;
-      } catch {}
-      const err: any = new Error(`Google Calendar API error: ${detail}`);
-      err.status = res.status;
-      throw err;
-    }
-
-    return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function requireValidConnection(): Promise<GoogleCalendarConnection> {
-  const conn = await getCalendarConnection();
-  if (!conn || !isCalendarTokenValid(conn)) {
+async function gcalRequest<T = any>(
+  conn: GoogleCalendarConnection,
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
+  let res = await gcalFetchRaw(conn.accessToken, path, init);
+
+  // If Google rejected the 1h token early (clock skew / early revocation), silently refresh once and retry
+  if (res.status === 401 && conn.encryptedRefreshToken) {
+    const refreshed = await requireValidConnection(true);
+    conn.accessToken = refreshed.accessToken;
+    conn.expiresAt = refreshed.expiresAt;
+    if (refreshed.encryptedRefreshToken) {
+      conn.encryptedRefreshToken = refreshed.encryptedRefreshToken;
+    }
+    res = await gcalFetchRaw(conn.accessToken, path, init);
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    let msg = "Google Calendar authorization expired or insufficient permissions.";
+    try {
+      const errBody = await res.json();
+      if (errBody?.error?.message) msg = errBody.error.message;
+    } catch {}
+    throw new GcalAuthExpiredError(msg);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      detail = body?.error?.message || detail;
+    } catch {}
+    const err: any = new Error(`Google Calendar API error: ${detail}`);
+    err.status = res.status;
+    throw err;
+  }
+
+  return (await res.json()) as T;
+}
+
+async function requireValidConnection(
+  forceRefresh: boolean = false
+): Promise<GoogleCalendarConnection> {
+  let conn: GoogleCalendarConnection | null = null;
+  try {
+    conn = await ensureValidCalendarConnection(forceRefresh);
+  } catch (err: any) {
+    if (err instanceof GcalRefreshRevokedError || err?.name === "GcalRefreshRevokedError") {
+      throw new GcalAuthExpiredError(err.message);
+    }
+    throw err;
+  }
+  if (!conn) {
     throw new GcalAuthExpiredError();
   }
   return conn;
+}
+
+async function resolveConnection(
+  connInput?: GoogleCalendarConnection
+): Promise<GoogleCalendarConnection> {
+  if (connInput && isCalendarTokenValid(connInput)) {
+    return connInput;
+  }
+  return requireValidConnection();
 }
 
 /**
@@ -147,11 +185,11 @@ async function requireValidConnection(): Promise<GoogleCalendarConnection> {
 export async function ensureLumenHealthCalendar(
   connInput?: GoogleCalendarConnection
 ): Promise<{ calendarId: string; connection: GoogleCalendarConnection; allCalendars: any[] }> {
-  const conn = connInput || (await requireValidConnection());
+  const conn = await resolveConnection(connInput);
 
   // Fetch ALL calendars without minAccessRole filter so read-only Holiday & subscribed calendars appear too
   const listData = await gcalRequest<{ items?: any[] }>(
-    conn.accessToken,
+    conn,
     "/users/me/calendarList"
   );
   const items = Array.isArray(listData?.items) ? listData.items : [];
@@ -174,7 +212,7 @@ export async function ensureLumenHealthCalendar(
     return { calendarId: existing.id, connection: conn, allCalendars: items };
   }
 
-  const created = await gcalRequest<{ id: string }>(conn.accessToken, "/calendars", {
+  const created = await gcalRequest<{ id: string }>(conn, "/calendars", {
     method: "POST",
     body: JSON.stringify({
       summary: LUMEN_HEALTH_CALENDAR_NAME,
@@ -187,7 +225,7 @@ export async function ensureLumenHealthCalendar(
   // Apply Lumen emerald color styling in user's calendar list (best effort)
   try {
     await gcalRequest(
-      conn.accessToken,
+      conn,
       `/users/me/calendarList/${encodeURIComponent(created.id)}?colorRgbFormat=true`,
       {
         method: "PATCH",
@@ -266,7 +304,7 @@ export async function pushTaskToGoogleCalendar(
   connInput?: GoogleCalendarConnection
 ): Promise<PlannerTaskRecord> {
   if (!task.syncToGcal) return task;
-  const conn = connInput || (await requireValidConnection());
+  const conn = await resolveConnection(connInput);
 
   const isHealthDomain =
     task.category === "fitness" ||
@@ -285,7 +323,7 @@ export async function pushTaskToGoogleCalendar(
   if (task.gcalEventId) {
     try {
       remote = await gcalRequest(
-        conn.accessToken,
+        conn,
         `/calendars/${encodeURIComponent(targetCalId)}/events/${encodeURIComponent(task.gcalEventId)}`,
         {
           method: "PATCH",
@@ -295,7 +333,7 @@ export async function pushTaskToGoogleCalendar(
     } catch (err: any) {
       if (err?.status === 404 || err?.status === 410) {
         remote = await gcalRequest(
-          conn.accessToken,
+          conn,
           `/calendars/${encodeURIComponent(targetCalId)}/events`,
           {
             method: "POST",
@@ -308,7 +346,7 @@ export async function pushTaskToGoogleCalendar(
     }
   } else {
     remote = await gcalRequest(
-      conn.accessToken,
+      conn,
       `/calendars/${encodeURIComponent(targetCalId)}/events`,
       {
         method: "POST",
@@ -336,12 +374,12 @@ export async function deleteTaskFromGoogleCalendar(
   connInput?: GoogleCalendarConnection
 ): Promise<void> {
   if (!task.gcalEventId) return;
-  const conn = connInput || (await requireValidConnection());
+  const conn = await resolveConnection(connInput);
   const calId = task.gcalCalendarId || "primary";
 
   try {
     await gcalRequest(
-      conn.accessToken,
+      conn,
       `/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(task.gcalEventId)}`,
       { method: "DELETE" }
     );
@@ -360,7 +398,7 @@ export async function syncDailyHealthDigestToGcal(
   dateKey: string = formatDateKey(),
   connInput?: GoogleCalendarConnection
 ): Promise<boolean> {
-  const baseConn = connInput || (await requireValidConnection());
+  const baseConn = await resolveConnection(connInput);
   const { calendarId: healthCalId, connection } = await ensureLumenHealthCalendar(baseConn);
 
   const [snapshot, profile] = await Promise.all([
@@ -412,7 +450,7 @@ export async function syncDailyHealthDigestToGcal(
 
   // Lookup existing digest event for this exact date (idempotent update, no spam)
   const search = await gcalRequest<{ items?: any[] }>(
-    connection.accessToken,
+    connection,
     `/calendars/${encodeURIComponent(healthCalId)}/events?privateExtendedProperty=${encodeURIComponent(`lumenDigestDate=${dateKey}`)}&singleEvents=true`
   );
   const existing = Array.isArray(search?.items)
@@ -421,7 +459,7 @@ export async function syncDailyHealthDigestToGcal(
 
   if (existing?.id) {
     await gcalRequest(
-      connection.accessToken,
+      connection,
       `/calendars/${encodeURIComponent(healthCalId)}/events/${encodeURIComponent(existing.id)}`,
       {
         method: "PATCH",
@@ -430,7 +468,7 @@ export async function syncDailyHealthDigestToGcal(
     );
   } else {
     await gcalRequest(
-      connection.accessToken,
+      connection,
       `/calendars/${encodeURIComponent(healthCalId)}/events`,
       {
         method: "POST",
@@ -495,7 +533,7 @@ export async function pullAndReconcileGoogleCalendar(
   endDateKey: string,
   connInput?: GoogleCalendarConnection
 ): Promise<{ pulledCount: number; reconciledCount: number; connection: GoogleCalendarConnection }> {
-  const baseConn = connInput || (await requireValidConnection());
+  const baseConn = await resolveConnection(connInput);
   const { calendarId: healthCalId, connection, allCalendars } =
     await ensureLumenHealthCalendar(baseConn);
 
@@ -567,7 +605,7 @@ export async function pullAndReconcileGoogleCalendar(
 
   const fetchCal = async (target: TargetCalendar) => {
     const data = await gcalRequest<{ items?: any[] }>(
-      connection.accessToken,
+      connection,
       `/calendars/${encodeURIComponent(target.id)}/events?timeMin=${timeMin}&timeMax=${timeMax}&singleEvents=true&orderBy=startTime&maxResults=250`
     );
     const items = Array.isArray(data?.items) ? data.items : [];
@@ -627,7 +665,7 @@ export async function pullAndReconcileGoogleCalendar(
       try {
         const calId = task.gcalCalendarId || "primary";
         const direct = await gcalRequest<any>(
-          connection.accessToken,
+          connection,
           `/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(task.gcalEventId)}`
         );
         if (direct?.status === "cancelled") {

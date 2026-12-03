@@ -27,17 +27,18 @@ export default function RootIndex() {
     // Native Android Capacitor Bridge Event Listener
     const handleNativeOAuthEvent = async (e: any) => {
       const url = e?.detail;
-      if (url && (url.includes("access_token") || url.includes("id_token"))) {
-        if (isCalendarOAuthUrl(url)) {
-          const calConn = await parseGoogleCalendarRedirect(url);
-          if (calConn && isMounted) {
-            if (typeof window !== "undefined") {
-              window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
-            }
-            router.replace("/(tabs)/calendar" as any);
+      if (!url) return;
+      if (isCalendarOAuthUrl(url) && (url.includes("code=") || url.includes("access_token"))) {
+        const calConn = await parseGoogleCalendarRedirect(url);
+        if (calConn && isMounted) {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
           }
-          return;
+          router.replace("/(tabs)/calendar" as any);
         }
+        return;
+      }
+      if ((url.includes("access_token") || url.includes("id_token")) && !isCalendarOAuthUrl(url)) {
         const user = await parseGoogleAuthRedirect(url);
         if (user && isMounted) {
           await saveGoogleUserSession(user, true);
@@ -52,12 +53,14 @@ export default function RootIndex() {
 
     async function checkInitialRoute() {
       try {
-        // 1. Check for incoming Google OAuth Callback (access_token or id_token)
+        // 1. Check for incoming Google OAuth Callback (authorization code or access/id token)
         if (Platform.OS === "web" && typeof window !== "undefined") {
           const hash = window.location.hash || "";
           const search = window.location.search || "";
           const rawCallback = hash || search;
+          const hasCalendarCode = isCalendarOAuthUrl(rawCallback) && rawCallback.includes("code=");
           if (
+            hasCalendarCode ||
             hash.includes("access_token") ||
             hash.includes("id_token") ||
             search.includes("access_token")
@@ -88,7 +91,9 @@ export default function RootIndex() {
           const initialUrl = await Linking.getInitialURL();
           if (
             initialUrl &&
-            (initialUrl.includes("access_token") || initialUrl.includes("id_token"))
+            ((isCalendarOAuthUrl(initialUrl) && initialUrl.includes("code=")) ||
+              initialUrl.includes("access_token") ||
+              initialUrl.includes("id_token"))
           ) {
             if (isCalendarOAuthUrl(initialUrl)) {
               const calConn = await parseGoogleCalendarRedirect(initialUrl);

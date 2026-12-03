@@ -61,7 +61,7 @@ import {
   CoachMessageRecord,
   formatDateKey,
 } from "@/services/db";
-import { getCalendarConnection, isCalendarTokenValid } from "@/services/googleAuth";
+import { getCalendarConnection, hasPersistentCalendarSession } from "@/services/googleAuth";
 import {
   addDaysToDateKey,
   pullAndReconcileGoogleCalendar,
@@ -206,7 +206,7 @@ export default function CoachScreen() {
         if (active) setHealthContext(fresh);
 
         const conn = await getCalendarConnection().catch(() => null);
-        if (conn && isCalendarTokenValid(conn)) {
+        if (conn && hasPersistentCalendarSession(conn)) {
           const lastMs = conn.lastSyncAt ? new Date(conn.lastSyncAt).getTime() : 0;
           if (!lastMs || Date.now() - lastMs > 2 * 60 * 1000) {
             const todayKey = formatDateKey();

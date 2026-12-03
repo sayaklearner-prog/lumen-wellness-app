@@ -1,12 +1,18 @@
 /**
  * LUMEN HEALTH OS — GOOGLE APPS SCRIPT WEB APP
- * Unified Telemetry Logger + Real Email OTP Mailer
+ * Unified Telemetry Logger + Real Email OTP Mailer + Persistent Google Calendar OAuth Vault
  *
  * Setup Instructions:
  * 1. Open your "Lumen User Telemetry" Google Sheet -> Extensions -> Apps Script.
- * 2. Replace the entire Code.gs content with this file.
- * 3. Click Save, then Deploy -> Manage Deployments -> Edit (pencil) -> Version: New version -> Deploy.
- * 4. Authorize Google Permissions (MailApp / Spreadsheets) when prompted.
+ * 2. Replace the entire Code.gs content with this file and click Save.
+ * 3. Open Project Settings (gear icon) -> Script Properties -> Add script property:
+ *      Property: GOOGLE_CLIENT_SECRET
+ *      Value:    <your GOCSPX-... Client Secret from Google Cloud Console>
+ *    (Optional: GOOGLE_CLIENT_ID — defaults to Lumen OS Web Client ID below)
+ * 4. In the Editor toolbar, select `testEmailPermission` and click Run to authorize
+ *    MailApp, Spreadsheets, and UrlFetchApp permissions.
+ * 5. Click Deploy -> Manage Deployments -> Edit (pencil) -> Version: New version -> Deploy
+ *    (keeps the same Web App URL active immediately).
  */
 
 var OTP_TTL_SECONDS = 300;           // 5 minutes validity
@@ -15,14 +21,29 @@ var MAX_VERIFY_ATTEMPTS = 5;         // Max wrong tries before invalidation
 var RATE_LIMIT_WINDOW_SEC = 900;     // 15 minutes rate-limit window
 var RATE_LIMIT_MAX_REQUESTS = 6;     // Max 6 OTP requests per 15 mins
 
+var DEFAULT_GOOGLE_CLIENT_ID = "949098534684-o0kfrlmr8coj9jjcc7m17rkgu5lkach5.apps.googleusercontent.com";
+var GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+var GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
+var GOOGLE_USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v3/userinfo";
+var GCAL_VAULT_SHEET_NAME = "GCal_Refresh_Vault";
+
+var ALLOWED_REDIRECT_URIS = {
+  "https://lumen-os-4e785.web.app/auth-callback.html": true,
+  "https://lumen-os-4e785.web.app": true,
+  "https://lumen-os-4e785.firebaseapp.com/auth-callback.html": true,
+  "https://lumen-os-4e785.firebaseapp.com": true,
+  "https://lumen-wellness-app.onrender.com": true,
+  "http://localhost:8081": true,
+  "http://127.0.0.1:8081": true
+};
+
 function jsonResponse(payload) {
   return ContentService
     .createTextOutput(JSON.stringify(payload))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function sha256Hex(input) {
-  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, input, Utilities.Charset.UTF_8);
+function bytesToHex(bytes) {
   return bytes
     .map(function (b) {
       var v = (b < 0 ? b + 256 : b).toString(16);
@@ -31,18 +52,55 @@ function sha256Hex(input) {
     .join("");
 }
 
+function sha256Hex(input) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, input, Utilities.Charset.UTF_8);
+  return bytesToHex(bytes);
+}
+
+function hmacSha256Hex(message, secret) {
+  var sig = Utilities.computeHmacSha256Signature(message, secret, Utilities.Charset.UTF_8);
+  return bytesToHex(sig);
+}
+
+function constantTimeEquals(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 function testEmailPermission() {
   var quota = MailApp.getRemainingDailyQuota();
-  var sheetName = SpreadsheetApp.getActiveSpreadsheet().getName();
-  Logger.log("Permissions OK! Sheet: " + sheetName + " | Remaining daily email quota: " + quota);
-  return { ok: true, sheet: sheetName, remainingDailyEmailQuota: quota };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheetName = ss.getName();
+  // Touch UrlFetchApp with a harmless check & verify Script Properties
+  var props = PropertiesService.getScriptProperties();
+  var hasSecret = Boolean(String(props.getProperty("GOOGLE_CLIENT_SECRET") || "").trim());
+  try {
+    UrlFetchApp.fetch("https://oauth2.googleapis.com/.well-known/openid-configuration", { muteHttpExceptions: true });
+  } catch (e) {}
+  Logger.log(
+    "Permissions OK! Sheet: " + sheetName +
+    " | Email quota: " + quota +
+    " | GOOGLE_CLIENT_SECRET configured: " + hasSecret
+  );
+  return {
+    ok: true,
+    sheet: sheetName,
+    remainingDailyEmailQuota: quota,
+    gcalSecretConfigured: hasSecret
+  };
 }
 
 function doGet(e) {
+  var hasSecret = Boolean(String(PropertiesService.getScriptProperties().getProperty("GOOGLE_CLIENT_SECRET") || "").trim());
   return jsonResponse({
     status: "ok",
-    service: "Lumen Health OS Telemetry & OTP Mailer",
+    service: "Lumen Health OS Telemetry, OTP & GCal Auth",
     otpEnabled: true,
+    gcalOAuthEnabled: hasSecret,
     timestamp: new Date().toISOString()
   });
 }
@@ -60,6 +118,18 @@ function doPost(e) {
       return handleVerifyOtp(data);
     }
 
+    if (data.action === "gcal_exchange") {
+      return handleGcalExchange(data);
+    }
+
+    if (data.action === "gcal_refresh") {
+      return handleGcalRefresh(data);
+    }
+
+    if (data.action === "gcal_revoke") {
+      return handleGcalRevoke(data);
+    }
+
     // Default behavior: append row to Telemetry Google Sheet
     return handleTelemetryLog(data);
   } catch (err) {
@@ -70,6 +140,10 @@ function doPost(e) {
     });
   }
 }
+
+// ============================================================================
+// EMAIL OTP HANDLERS
+// ============================================================================
 
 function handleSendOtp(data) {
   var email = String(data.email || "").trim().toLowerCase();
@@ -272,6 +346,342 @@ function handleVerifyOtp(data) {
     try { lock.releaseLock(); } catch (e) {}
   }
 }
+
+// ============================================================================
+// PERSISTENT GOOGLE CALENDAR OAUTH EXCHANGE, VAULT & SILENT REFRESH
+// ============================================================================
+
+function getGcalOAuthConfig() {
+  var props = PropertiesService.getScriptProperties();
+  var clientId = String(props.getProperty("GOOGLE_CLIENT_ID") || DEFAULT_GOOGLE_CLIENT_ID).trim();
+  var clientSecret = String(props.getProperty("GOOGLE_CLIENT_SECRET") || "").trim();
+  var explicitSigningKey = String(props.getProperty("GCAL_SIGNING_KEY") || "").trim();
+
+  if (!clientSecret) {
+    return {
+      ok: false,
+      error: "GOOGLE_CLIENT_SECRET is missing in Apps Script Project Settings -> Script Properties."
+    };
+  }
+
+  var signingKey = explicitSigningKey || sha256Hex("lumen-gcal-hmac-v1:" + clientSecret);
+  return {
+    ok: true,
+    clientId: clientId,
+    clientSecret: clientSecret,
+    signingKey: signingKey
+  };
+}
+
+function getOrCreateVaultSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(GCAL_VAULT_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(GCAL_VAULT_SHEET_NAME);
+    sheet.appendRow(["session_id", "email", "refresh_token", "updated_at"]);
+    try { sheet.hideSheet(); } catch (e) {}
+  }
+  return sheet;
+}
+
+function signSessionId(sessionId, signingKey) {
+  var sig = hmacSha256Hex("gcal-sess-v1:" + sessionId, signingKey);
+  return sessionId + "." + sig;
+}
+
+function verifyAndExtractSessionId(signedToken, signingKey) {
+  if (!signedToken || typeof signedToken !== "string") return null;
+  var dotIdx = signedToken.indexOf(".");
+  if (dotIdx <= 0) return null;
+  var sessionId = signedToken.slice(0, dotIdx).trim();
+  var providedSig = signedToken.slice(dotIdx + 1).trim();
+  if (!sessionId || !providedSig) return null;
+  var expectedSig = hmacSha256Hex("gcal-sess-v1:" + sessionId, signingKey);
+  if (!constantTimeEquals(providedSig, expectedSig)) return null;
+  return sessionId;
+}
+
+function saveRefreshTokenToVault(sessionId, email, refreshToken) {
+  var lock = LockService.getScriptLock();
+  lock.tryLock(8000);
+  try {
+    var sheet = getOrCreateVaultSheet();
+    var lastRow = sheet.getLastRow();
+    var nowIso = new Date().toISOString();
+
+    if (lastRow >= 2) {
+      var ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        if (String(ids[i][0] || "") === sessionId) {
+          sheet.getRange(i + 2, 2, 1, 3).setValues([[email || "", refreshToken, nowIso]]);
+          return;
+        }
+      }
+    }
+    sheet.appendRow([sessionId, email || "", refreshToken, nowIso]);
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function readRefreshTokenFromVault(sessionId) {
+  var lock = LockService.getScriptLock();
+  lock.tryLock(8000);
+  try {
+    var sheet = getOrCreateVaultSheet();
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) return null;
+    var rows = sheet.getRange(2, 1, lastRow - 1, 3).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i][0] || "") === sessionId) {
+        return {
+          rowIndex: i + 2,
+          email: String(rows[i][1] || ""),
+          refreshToken: String(rows[i][2] || "")
+        };
+      }
+    }
+    return null;
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function deleteRefreshTokenFromVault(sessionId) {
+  var lock = LockService.getScriptLock();
+  lock.tryLock(8000);
+  try {
+    var sheet = getOrCreateVaultSheet();
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) return;
+    var ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (var i = ids.length - 1; i >= 0; i--) {
+      if (String(ids[i][0] || "") === sessionId) {
+        sheet.deleteRow(i + 2);
+      }
+    }
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function computeExpiresAt(expiresInRaw) {
+  var expiresIn = Math.max(300, Number(expiresInRaw) || 3599);
+  var expiresAt = Date.now() + (expiresIn - 60) * 1000;
+  return { expiresIn: expiresIn, expiresAt: expiresAt };
+}
+
+function fetchGoogleUserEmail(accessToken) {
+  if (!accessToken) return "";
+  try {
+    var res = UrlFetchApp.fetch(GOOGLE_USERINFO_ENDPOINT, {
+      method: "get",
+      headers: { Authorization: "Bearer " + accessToken },
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() >= 200 && res.getResponseCode() < 300) {
+      var parsed = JSON.parse(res.getContentText() || "{}");
+      return String(parsed.email || "").trim().toLowerCase();
+    }
+  } catch (e) {}
+  return "";
+}
+
+function handleGcalExchange(data) {
+  var cfg = getGcalOAuthConfig();
+  if (!cfg.ok) {
+    return jsonResponse({
+      success: false,
+      error: cfg.error,
+      serverMisconfigured: true,
+      reconnectRequired: false
+    });
+  }
+
+  var code = String(data.code || "").trim();
+  var redirectUri = String(data.redirectUri || "").trim();
+  var codeVerifier = String(data.codeVerifier || "").trim();
+
+  if (!code || !redirectUri || !codeVerifier) {
+    return jsonResponse({
+      success: false,
+      error: "Missing code, redirectUri, or codeVerifier."
+    });
+  }
+
+  if (!ALLOWED_REDIRECT_URIS[redirectUri]) {
+    return jsonResponse({
+      success: false,
+      error: "Redirect URI is not in allowlist."
+    });
+  }
+
+  var res = UrlFetchApp.fetch(GOOGLE_TOKEN_ENDPOINT, {
+    method: "post",
+    muteHttpExceptions: true,
+    payload: {
+      grant_type: "authorization_code",
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      code: code,
+      redirect_uri: redirectUri,
+      code_verifier: codeVerifier
+    }
+  });
+
+  var status = res.getResponseCode();
+  var tokenJson = {};
+  try { tokenJson = JSON.parse(res.getContentText() || "{}"); } catch (e) {}
+
+  if (status < 200 || status >= 300 || !tokenJson.access_token) {
+    return jsonResponse({
+      success: false,
+      error: tokenJson.error || "token_exchange_failed",
+      errorDescription: tokenJson.error_description || "Failed to exchange Google Calendar code."
+    });
+  }
+
+  var expiry = computeExpiresAt(tokenJson.expires_in);
+  var refreshSessionToken = "";
+
+  if (tokenJson.refresh_token) {
+    var sessionId = Utilities.getUuid();
+    var email = fetchGoogleUserEmail(tokenJson.access_token);
+    saveRefreshTokenToVault(sessionId, email, String(tokenJson.refresh_token));
+    refreshSessionToken = signSessionId(sessionId, cfg.signingKey);
+  }
+
+  return jsonResponse({
+    success: true,
+    gcalOAuthEnabled: true,
+    accessToken: tokenJson.access_token,
+    expiresAt: expiry.expiresAt,
+    expiresIn: expiry.expiresIn,
+    scope: tokenJson.scope || "",
+    refreshSessionToken: refreshSessionToken || undefined
+  });
+}
+
+function handleGcalRefresh(data) {
+  var cfg = getGcalOAuthConfig();
+  if (!cfg.ok) {
+    return jsonResponse({
+      success: false,
+      error: cfg.error,
+      serverMisconfigured: true,
+      reconnectRequired: false
+    });
+  }
+
+  var signedToken = String(data.refreshSessionToken || data.encryptedRefreshToken || "").trim();
+  var sessionId = verifyAndExtractSessionId(signedToken, cfg.signingKey);
+  if (!sessionId) {
+    return jsonResponse({
+      success: false,
+      error: "invalid_session_signature",
+      errorDescription: "Calendar session signature is invalid or expired.",
+      reconnectRequired: true
+    });
+  }
+
+  var vaultEntry = readRefreshTokenFromVault(sessionId);
+  if (!vaultEntry || !vaultEntry.refreshToken) {
+    return jsonResponse({
+      success: false,
+      error: "session_not_found",
+      errorDescription: "Saved Google Calendar session was cleared. Tap Reconnect to authorize again.",
+      reconnectRequired: true
+    });
+  }
+
+  var res = UrlFetchApp.fetch(GOOGLE_TOKEN_ENDPOINT, {
+    method: "post",
+    muteHttpExceptions: true,
+    payload: {
+      grant_type: "refresh_token",
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      refresh_token: vaultEntry.refreshToken
+    }
+  });
+
+  var status = res.getResponseCode();
+  var tokenJson = {};
+  try { tokenJson = JSON.parse(res.getContentText() || "{}"); } catch (e) {}
+
+  if (status < 200 || status >= 300 || !tokenJson.access_token) {
+    var oauthErr = tokenJson.error || "refresh_failed";
+    var errDesc = tokenJson.error_description || "Failed to refresh Google Calendar token.";
+
+    if (oauthErr === "invalid_grant") {
+      deleteRefreshTokenFromVault(sessionId);
+      return jsonResponse({
+        success: false,
+        error: "invalid_grant",
+        errorDescription: errDesc,
+        reconnectRequired: true
+      });
+    }
+
+    return jsonResponse({
+      success: false,
+      error: oauthErr,
+      errorDescription: errDesc,
+      reconnectRequired: false
+    });
+  }
+
+  if (tokenJson.refresh_token && tokenJson.refresh_token !== vaultEntry.refreshToken) {
+    saveRefreshTokenToVault(sessionId, vaultEntry.email, String(tokenJson.refresh_token));
+  }
+
+  var expiry = computeExpiresAt(tokenJson.expires_in);
+  return jsonResponse({
+    success: true,
+    accessToken: tokenJson.access_token,
+    expiresAt: expiry.expiresAt,
+    expiresIn: expiry.expiresIn,
+    scope: tokenJson.scope || ""
+  });
+}
+
+function handleGcalRevoke(data) {
+  var cfg = getGcalOAuthConfig();
+  var signedToken = String(data.refreshSessionToken || data.encryptedRefreshToken || "").trim();
+  var accessToken = String(data.accessToken || "").trim();
+  var tokenToRevoke = accessToken;
+
+  if (cfg.ok && signedToken) {
+    var sessionId = verifyAndExtractSessionId(signedToken, cfg.signingKey);
+    if (sessionId) {
+      var entry = readRefreshTokenFromVault(sessionId);
+      if (entry && entry.refreshToken) {
+        tokenToRevoke = entry.refreshToken;
+      }
+      deleteRefreshTokenFromVault(sessionId);
+    }
+  }
+
+  if (!tokenToRevoke) {
+    return jsonResponse({ success: true, revoked: false });
+  }
+
+  try {
+    var revRes = UrlFetchApp.fetch(GOOGLE_REVOKE_ENDPOINT, {
+      method: "post",
+      muteHttpExceptions: true,
+      payload: { token: tokenToRevoke }
+    });
+    var code = revRes.getResponseCode();
+    return jsonResponse({ success: true, revoked: code >= 200 && code < 300 });
+  } catch (e) {
+    return jsonResponse({ success: true, revoked: false });
+  }
+}
+
+// ============================================================================
+// TELEMETRY LOGGER
+// ============================================================================
 
 function handleTelemetryLog(data) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("User_Registration_Log")
