@@ -21,7 +21,7 @@ import {
 } from "./db";
 import { ClinicalProfile, getStoredClinicalProfile } from "./clinicalProfile";
 import { fitnessWatchSensor } from "./fitnessWatchSensor";
-import { getCalendarConnection, isCalendarTokenValid } from "./googleAuth";
+import { getCalendarConnection, hasPersistentCalendarSession } from "./googleAuth";
 import { addDaysToDateKey } from "./googleCalendarService";
 
 export interface ScheduleTimelineItem {
@@ -201,7 +201,7 @@ async function buildPlannerScheduleContext(now: Date): Promise<PlannerScheduleCo
     getCalendarConnection().catch(() => null),
   ]);
 
-  const googleConnected = Boolean(conn && isCalendarTokenValid(conn));
+  const googleConnected = Boolean(conn && hasPersistentCalendarSession(conn));
 
   const linkedTaskIds = new Set<string>();
   const gcalById = new Map<string, CachedGcalEventRecord>();

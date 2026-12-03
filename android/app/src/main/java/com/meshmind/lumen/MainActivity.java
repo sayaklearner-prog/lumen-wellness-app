@@ -79,7 +79,7 @@ public class MainActivity extends BridgeActivity {
         Uri data = intent.getData();
         if (data != null) {
             final String uriStr = data.toString();
-            if (uriStr.contains("access_token") || uriStr.contains("id_token") || uriStr.startsWith("lumen://")) {
+            if (uriStr.contains("access_token") || uriStr.contains("id_token") || uriStr.contains("code=") || uriStr.startsWith("lumen://")) {
                 if (getBridge() != null && getBridge().getWebView() != null) {
                     getBridge().getWebView().post(new Runnable() {
                         @Override

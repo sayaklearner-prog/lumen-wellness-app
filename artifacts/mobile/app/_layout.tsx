@@ -341,7 +341,11 @@ function AuthGate() {
       if (!calConn || !mounted) return;
       if (IS_WEB && typeof window !== "undefined") {
         try {
-          if (window.history?.replaceState && (window.location.hash || "").includes("access_token")) {
+          const currentUrlParams = window.location.hash || window.location.search || "";
+          if (
+            window.history?.replaceState &&
+            (currentUrlParams.includes("access_token") || currentUrlParams.includes("code="))
+          ) {
             window.history.replaceState({}, document.title, window.location.pathname);
           }
           window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));

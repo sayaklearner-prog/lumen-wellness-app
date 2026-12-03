@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { LUMEN_APPS_SCRIPT_URL } from "@/services/sheetsTelemetryService";
 import { storage } from "@/services/storage";
 import { getProfileState, saveProfileState, setKV, getKV } from "@/services/db";
 
@@ -25,6 +26,8 @@ export const GOOGLE_CALENDAR_SCOPE = "openid email https://www.googleapis.com/au
 export interface GoogleCalendarConnection {
   accessToken: string;
   expiresAt: number; // Epoch milliseconds
+  encryptedRefreshToken?: string;
+  needsReconnect?: boolean;
   connectedEmail: string;
   connectedName?: string;
   healthCalendarId?: string;
@@ -34,6 +37,249 @@ export interface GoogleCalendarConnection {
 }
 
 const GCAL_CONNECTION_STORAGE_KEY = "lumen_gcal_connection_v1";
+const GCAL_PKCE_STATE_STORAGE_KEY = "lumen_gcal_pkce_state_v1";
+const GCAL_AUTH_TIMEOUT_MS = 25000;
+
+function getGcalAuthWebhookUrl(): string {
+  return process.env.EXPO_PUBLIC_GCAL_AUTH_URL || LUMEN_APPS_SCRIPT_URL;
+}
+
+interface StoredPkceState {
+  codeVerifier: string;
+  redirectUri: string;
+  createdAt: number;
+}
+
+export class GcalRefreshRevokedError extends Error {
+  constructor(message = "Google Calendar access was revoked or expired. Please reconnect.") {
+    super(message);
+    this.name = "GcalRefreshRevokedError";
+  }
+}
+
+export class GcalTransientRefreshError extends Error {
+  constructor(message = "Could not reach Lumen server to refresh Google Calendar session.") {
+    super(message);
+    this.name = "GcalTransientRefreshError";
+  }
+}
+
+let inFlightRefreshPromise: Promise<GoogleCalendarConnection | null> | null = null;
+const inFlightCodeExchanges = new Map<string, Promise<GoogleCalendarConnection | null>>();
+const completedCodeExchanges = new Map<string, GoogleCalendarConnection>();
+
+const BASE64_URL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]!;
+    const hasB1 = i + 1 < bytes.length;
+    const hasB2 = i + 2 < bytes.length;
+    const b1 = hasB1 ? bytes[i + 1]! : 0;
+    const b2 = hasB2 ? bytes[i + 2]! : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+
+    out += BASE64_URL_CHARS[(triplet >>> 18) & 0x3f];
+    out += BASE64_URL_CHARS[(triplet >>> 12) & 0x3f];
+    if (hasB1) out += BASE64_URL_CHARS[(triplet >>> 6) & 0x3f];
+    if (hasB2) out += BASE64_URL_CHARS[triplet & 0x3f];
+  }
+  return out;
+}
+
+function getRandomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+    return bytes;
+  }
+  for (let i = 0; i < length; i++) {
+    bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return bytes;
+}
+
+function asciiToBytes(input: string): Uint8Array {
+  const bytes = new Uint8Array(input.length);
+  for (let i = 0; i < input.length; i++) {
+    bytes[i] = input.charCodeAt(i) & 0xff;
+  }
+  return bytes;
+}
+
+// Pure-JS RFC 6234 SHA-256 fallback so PKCE S256 works reliably even on HTTP Capacitor WebViews
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256Sync(data: Uint8Array): Uint8Array {
+  const bitLen = data.length * 8;
+  const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(data);
+  padded[data.length] = 0x80;
+
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const w = new Uint32Array(64);
+  const rotr = (n: number, bits: number) => (n >>> bits) | (n << (32 - bits));
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15]!, 7) ^ rotr(w[i - 15]!, 18) ^ (w[i - 15]! >>> 3);
+      const s1 = rotr(w[i - 2]!, 17) ^ rotr(w[i - 2]!, 19) ^ (w[i - 2]! >>> 10);
+      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+    }
+
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e!, 6) ^ rotr(e!, 11) ^ rotr(e!, 25);
+      const ch = (e! & f!) ^ (~e! & g!);
+      const temp1 = (hh! + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+      const S0 = rotr(a!, 2) ^ rotr(a!, 13) ^ rotr(a!, 22);
+      const maj = (a! & b!) ^ (a! & c!) ^ (b! & c!);
+      const temp2 = (S0 + maj) >>> 0;
+
+      hh = g;
+      g = f;
+      f = e;
+      e = (d! + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h[0] = (h[0]! + a!) >>> 0;
+    h[1] = (h[1]! + b!) >>> 0;
+    h[2] = (h[2]! + c!) >>> 0;
+    h[3] = (h[3]! + d!) >>> 0;
+    h[4] = (h[4]! + e!) >>> 0;
+    h[5] = (h[5]! + f!) >>> 0;
+    h[6] = (h[6]! + g!) >>> 0;
+    h[7] = (h[7]! + hh!) >>> 0;
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) {
+    outView.setUint32(i * 4, h[i]!, false);
+  }
+  return out;
+}
+
+async function computePkceChallenge(codeVerifier: string): Promise<string> {
+  const bytes = asciiToBytes(codeVerifier);
+  try {
+    if (typeof globalThis !== "undefined" && globalThis.crypto?.subtle?.digest) {
+      const digestBuffer = await globalThis.crypto.subtle.digest("SHA-256", bytes.buffer as ArrayBuffer);
+      return encodeBase64Url(new Uint8Array(digestBuffer));
+    }
+  } catch {
+    // Fall back to deterministic pure-JS SHA-256 when WebCrypto is restricted (e.g. non-HTTPS origin)
+  }
+  return encodeBase64Url(sha256Sync(bytes));
+}
+
+async function savePkceState(pkce: StoredPkceState): Promise<void> {
+  const raw = JSON.stringify(pkce);
+  try {
+    await storage.setItem(GCAL_PKCE_STATE_STORAGE_KEY, raw);
+  } catch {}
+  try {
+    await setKV(GCAL_PKCE_STATE_STORAGE_KEY, raw);
+  } catch {}
+  if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(GCAL_PKCE_STATE_STORAGE_KEY, raw);
+    } catch {}
+  }
+}
+
+async function consumePkceState(): Promise<StoredPkceState | null> {
+  let raw: string | null = null;
+  try {
+    raw = await storage.getItem(GCAL_PKCE_STATE_STORAGE_KEY);
+  } catch {}
+  if (!raw) {
+    try {
+      raw = await getKV(GCAL_PKCE_STATE_STORAGE_KEY);
+    } catch {}
+  }
+  if (!raw && Platform.OS === "web" && typeof localStorage !== "undefined") {
+    try {
+      raw = localStorage.getItem(GCAL_PKCE_STATE_STORAGE_KEY);
+    } catch {}
+  }
+
+  try {
+    await storage.removeItem(GCAL_PKCE_STATE_STORAGE_KEY);
+  } catch {}
+  try {
+    await setKV(GCAL_PKCE_STATE_STORAGE_KEY, "");
+  } catch {}
+  if (Platform.OS === "web" && typeof localStorage !== "undefined") {
+    try {
+      localStorage.removeItem(GCAL_PKCE_STATE_STORAGE_KEY);
+    } catch {}
+  }
+
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as StoredPkceState;
+    if (parsed?.codeVerifier && parsed?.redirectUri) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+async function postAppsScriptGcalJson<T = any>(
+  action: "gcal_exchange" | "gcal_refresh" | "gcal_revoke",
+  payload: Record<string, unknown>,
+  timeoutMs: number = GCAL_AUTH_TIMEOUT_MS
+): Promise<{ ok: boolean; data: T }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(getGcalAuthWebhookUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action, ...payload }),
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => ({}))) as any;
+    const ok = Boolean(res.ok && data?.success === true);
+    return { ok, data: data as T };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function emitCalendarSessionUpdated(conn: GoogleCalendarConnection | null): void {
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent("lumenCalendarSessionUpdated", { detail: conn }));
+    } catch {}
+  }
+}
 
 /**
  * Returns the configured redirect URI based on current runtime
@@ -88,22 +334,34 @@ export function isCalendarOAuthUrl(urlOrHash: string): boolean {
 }
 
 /**
- * Builds an isolated Google OAuth 2.0 URL requesting Google Calendar read/write access
- * without overwriting the active Lumen login session (works for Email OTP & Guest users).
+ * Builds a Google OAuth 2.0 Authorization Code + PKCE S256 URL requesting offline
+ * Google Calendar access without overwriting the active Lumen login session.
  */
-export function buildGoogleCalendarOAuthUrl(
+export async function buildGoogleCalendarOAuthUrl(
   loginHint?: string,
   customRedirectUri?: string
-): string {
+): Promise<string> {
   const redirectUri = customRedirectUri || getGoogleRedirectUri();
+  const codeVerifier = encodeBase64Url(getRandomBytes(48));
+  const codeChallenge = await computePkceChallenge(codeVerifier);
+
+  await savePkceState({
+    codeVerifier,
+    redirectUri,
+    createdAt: Date.now(),
+  });
+
   const params = new URLSearchParams({
     client_id: GOOGLE_CLIENT_ID,
     redirect_uri: redirectUri,
-    response_type: "token",
+    response_type: "code",
+    access_type: "offline",
     scope: GOOGLE_CALENDAR_SCOPE,
     state: CALENDAR_OAUTH_STATE,
     include_granted_scopes: "true",
     prompt: loginHint ? "consent" : "consent select_account",
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
   });
   if (loginHint && loginHint.includes("@")) {
     params.set("login_hint", loginHint.trim());
@@ -147,9 +405,64 @@ export async function isEligibleForGoogleCalendar(): Promise<{
   return { eligible: false, provider: "guest" };
 }
 
+function extractCallbackParams(urlOrHash: string): URLSearchParams {
+  let hashOrQuery = urlOrHash;
+  if (urlOrHash.includes("?")) {
+    const q = urlOrHash.substring(urlOrHash.indexOf("?") + 1);
+    const qOnly = q.includes("#") ? q.substring(0, q.indexOf("#")) : q;
+    const qp = new URLSearchParams(qOnly);
+    if (qp.get("code") || qp.get("access_token") || qp.get("error")) {
+      return qp;
+    }
+  }
+  if (urlOrHash.includes("#")) {
+    hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("#") + 1);
+  }
+  return new URLSearchParams(hashOrQuery);
+}
+
+async function finalizeCalendarConnection(options: {
+  accessToken: string;
+  expiresAt: number;
+  encryptedRefreshToken?: string;
+}): Promise<GoogleCalendarConnection> {
+  const existing = await getCalendarConnection();
+  const profile = await fetchGoogleProfile(options.accessToken);
+  const storedGoogle = await getStoredGoogleUser();
+
+  const connectedEmail = (
+    profile?.email ||
+    existing?.connectedEmail ||
+    storedGoogle?.email ||
+    "Google Calendar"
+  ).toLowerCase();
+
+  const sameAccount = Boolean(existing && existing.connectedEmail === connectedEmail);
+  const resolvedRefreshEnvelope =
+    options.encryptedRefreshToken ||
+    (sameAccount ? existing?.encryptedRefreshToken : undefined);
+
+  const connection: GoogleCalendarConnection = {
+    accessToken: options.accessToken,
+    expiresAt: options.expiresAt,
+    encryptedRefreshToken: resolvedRefreshEnvelope,
+    needsReconnect: false,
+    connectedEmail,
+    connectedName: profile?.name || existing?.connectedName || storedGoogle?.name,
+    healthCalendarId: sameAccount ? existing?.healthCalendarId : undefined,
+    autoSyncDigest: existing?.autoSyncDigest ?? true,
+    connectedAt: existing?.connectedAt || new Date().toISOString(),
+    lastSyncAt: existing?.lastSyncAt,
+  };
+
+  await saveCalendarConnection(connection);
+  emitCalendarSessionUpdated(connection);
+  return connection;
+}
+
 /**
- * Parses a Calendar OAuth callback (#access_token=...&state=calendar_connect&expires_in=3600)
- * and builds a persisted GoogleCalendarConnection without touching auth login state.
+ * Parses a Calendar OAuth callback (?code=...&state=calendar_connect or legacy #access_token=...)
+ * and exchanges authorization code via backend PKCE flow without touching app login state.
  */
 export async function parseGoogleCalendarRedirect(
   urlOrHash: string
@@ -160,47 +473,91 @@ export async function parseGoogleCalendarRedirect(
     const eligibility = await isEligibleForGoogleCalendar();
     if (!eligibility.eligible) return null;
 
-    let hashOrQuery = urlOrHash;
-    if (urlOrHash.includes("#")) {
-      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("#") + 1);
-    } else if (urlOrHash.includes("?")) {
-      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("?") + 1);
+    const params = extractCallbackParams(urlOrHash);
+    if (params.get("error")) {
+      console.warn("Google Calendar OAuth denied/error:", params.get("error"));
+      return null;
     }
 
-    const params = new URLSearchParams(hashOrQuery);
+    const code = params.get("code");
+    if (code) {
+      const completed = completedCodeExchanges.get(code);
+      if (completed) return completed;
+
+      const existingFlight = inFlightCodeExchanges.get(code);
+      if (existingFlight) return existingFlight;
+
+      const exchangeTask = (async (): Promise<GoogleCalendarConnection | null> => {
+        try {
+          const pkce = await consumePkceState();
+          if (!pkce?.codeVerifier) {
+            console.warn("Missing PKCE verifier for Google Calendar code exchange.");
+            return null;
+          }
+
+          const res = await postAppsScriptGcalJson<{
+            success?: boolean;
+            status?: string;
+            accessToken?: string;
+            expiresAt?: number;
+            refreshSessionToken?: string;
+            encryptedRefreshToken?: string;
+            error?: string;
+            errorDescription?: string;
+          }>("gcal_exchange", {
+            code,
+            redirectUri: pkce.redirectUri || getGoogleRedirectUri(),
+            codeVerifier: pkce.codeVerifier,
+          });
+
+          if (!res.ok || !res.data?.accessToken) {
+            if (res.data?.status === "success" && !res.data?.accessToken) {
+              console.warn(
+                "Apps Script returned old telemetry response. Update Code.gs and deploy a New version."
+              );
+            } else {
+              console.warn(
+                "Apps Script Google Calendar exchange failed:",
+                res.data?.errorDescription || res.data?.error
+              );
+            }
+            return null;
+          }
+
+          const expiresAt =
+            typeof res.data.expiresAt === "number" && res.data.expiresAt > Date.now()
+              ? res.data.expiresAt
+              : Date.now() + 3539 * 1000;
+
+          const connection = await finalizeCalendarConnection({
+            accessToken: res.data.accessToken,
+            expiresAt,
+            encryptedRefreshToken:
+              res.data.refreshSessionToken || res.data.encryptedRefreshToken,
+          });
+
+          completedCodeExchanges.set(code, connection);
+          return connection;
+        } finally {
+          inFlightCodeExchanges.delete(code);
+        }
+      })();
+
+      inFlightCodeExchanges.set(code, exchangeTask);
+      return exchangeTask;
+    }
+
+    // Legacy implicit token fallback
     const accessToken = params.get("access_token");
     if (!accessToken) return null;
 
     const expiresInSec = Math.max(300, parseInt(params.get("expires_in") || "3599", 10) || 3599);
     const expiresAt = Date.now() + (expiresInSec - 60) * 1000;
 
-    const existing = await getCalendarConnection();
-    const profile = await fetchGoogleProfile(accessToken);
-    const storedGoogle = await getStoredGoogleUser();
-
-    const connectedEmail = (
-      profile?.email ||
-      existing?.connectedEmail ||
-      storedGoogle?.email ||
-      "Google Calendar"
-    ).toLowerCase();
-
-    const connection: GoogleCalendarConnection = {
+    return finalizeCalendarConnection({
       accessToken,
       expiresAt,
-      connectedEmail,
-      connectedName: profile?.name || existing?.connectedName || storedGoogle?.name,
-      healthCalendarId:
-        existing && existing.connectedEmail === connectedEmail
-          ? existing.healthCalendarId
-          : undefined,
-      autoSyncDigest: existing?.autoSyncDigest ?? true,
-      connectedAt: existing?.connectedAt || new Date().toISOString(),
-      lastSyncAt: existing?.lastSyncAt,
-    };
-
-    await saveCalendarConnection(connection);
-    return connection;
+    });
   } catch (err) {
     console.warn("parseGoogleCalendarRedirect error:", err);
     return null;
@@ -239,22 +596,159 @@ export async function getCalendarConnection(): Promise<GoogleCalendarConnection 
 }
 
 export async function disconnectGoogleCalendar(): Promise<void> {
+  const existing = await getCalendarConnection();
+  if (existing?.encryptedRefreshToken || existing?.accessToken) {
+    postAppsScriptGcalJson(
+      "gcal_revoke",
+      {
+        refreshSessionToken: existing.encryptedRefreshToken,
+        accessToken: existing.accessToken,
+      },
+      6000
+    ).catch(() => {});
+  }
+
   try {
     await storage.removeItem(GCAL_CONNECTION_STORAGE_KEY);
+    await storage.removeItem(GCAL_PKCE_STATE_STORAGE_KEY);
   } catch {}
   try {
     await setKV(GCAL_CONNECTION_STORAGE_KEY, "");
+    await setKV(GCAL_PKCE_STATE_STORAGE_KEY, "");
   } catch {}
   if (Platform.OS === "web" && typeof localStorage !== "undefined") {
     try {
       localStorage.removeItem(GCAL_CONNECTION_STORAGE_KEY);
+      localStorage.removeItem(GCAL_PKCE_STATE_STORAGE_KEY);
     } catch {}
   }
+  emitCalendarSessionUpdated(null);
 }
 
+/**
+ * Checks whether the current short-lived access_token is still unexpired right now.
+ */
 export function isCalendarTokenValid(conn: GoogleCalendarConnection | null): boolean {
-  if (!conn || !conn.accessToken) return false;
+  if (!conn || !conn.accessToken || conn.needsReconnect) return false;
   return Date.now() < conn.expiresAt;
+}
+
+/**
+ * Checks whether Google Calendar is actively connected — either via a valid access_token
+ * or via an encrypted offline refresh_token that will silently mint fresh tokens on demand.
+ */
+export function hasPersistentCalendarSession(conn: GoogleCalendarConnection | null): boolean {
+  if (!conn || conn.needsReconnect) return false;
+  if (isCalendarTokenValid(conn)) return true;
+  return Boolean(conn.encryptedRefreshToken);
+}
+
+/**
+ * Returns an active GoogleCalendarConnection with an unexpired accessToken,
+ * silently refreshing through `/api/gcal/refresh` with single-flight locking when needed.
+ *
+ * Throws `GcalRefreshRevokedError` if Google revoked the refresh token (`invalid_grant`),
+ * or `GcalTransientRefreshError` if Render/network is temporarily unreachable.
+ */
+export async function ensureValidCalendarConnection(
+  forceRefresh: boolean = false
+): Promise<GoogleCalendarConnection | null> {
+  const conn = await getCalendarConnection();
+  if (!conn || conn.needsReconnect) {
+    return null;
+  }
+
+  if (!forceRefresh && isCalendarTokenValid(conn)) {
+    return conn;
+  }
+
+  if (!conn.encryptedRefreshToken) {
+    return null;
+  }
+
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise;
+  }
+
+  const refreshTask = (async (): Promise<GoogleCalendarConnection | null> => {
+    try {
+      const latestConn = (await getCalendarConnection()) || conn;
+      if (!forceRefresh && isCalendarTokenValid(latestConn)) {
+        return latestConn;
+      }
+      if (!latestConn.encryptedRefreshToken || latestConn.needsReconnect) {
+        return null;
+      }
+
+      const res = await postAppsScriptGcalJson<{
+        success?: boolean;
+        accessToken?: string;
+        expiresAt?: number;
+        refreshSessionToken?: string;
+        encryptedRefreshToken?: string;
+        reconnectRequired?: boolean;
+        error?: string;
+        errorDescription?: string;
+      }>("gcal_refresh", {
+        refreshSessionToken: latestConn.encryptedRefreshToken,
+      });
+
+      if (res.data?.reconnectRequired) {
+        const revokedConn: GoogleCalendarConnection = {
+          ...latestConn,
+          accessToken: "",
+          expiresAt: 0,
+          encryptedRefreshToken: undefined,
+          needsReconnect: true,
+        };
+        await saveCalendarConnection(revokedConn);
+        emitCalendarSessionUpdated(revokedConn);
+        throw new GcalRefreshRevokedError(
+          res.data?.errorDescription ||
+            "Google Calendar permission was revoked. Tap Reconnect to authorize again."
+        );
+      }
+
+      if (!res.ok || !res.data?.accessToken) {
+        throw new GcalTransientRefreshError(
+          res.data?.errorDescription ||
+            res.data?.error ||
+            "Google Calendar token refresh failed temporarily."
+        );
+      }
+
+      const updated: GoogleCalendarConnection = {
+        ...latestConn,
+        accessToken: res.data.accessToken,
+        expiresAt:
+          typeof res.data.expiresAt === "number" && res.data.expiresAt > Date.now()
+            ? res.data.expiresAt
+            : Date.now() + 3539 * 1000,
+        encryptedRefreshToken:
+          res.data.refreshSessionToken ||
+          res.data.encryptedRefreshToken ||
+          latestConn.encryptedRefreshToken,
+        needsReconnect: false,
+      };
+      await saveCalendarConnection(updated);
+      emitCalendarSessionUpdated(updated);
+      return updated;
+    } catch (err) {
+      if (err instanceof GcalRefreshRevokedError || err instanceof GcalTransientRefreshError) {
+        throw err;
+      }
+      throw new GcalTransientRefreshError(
+        err instanceof Error
+          ? err.message
+          : "Network error refreshing Google Calendar authorization."
+      );
+    } finally {
+      inFlightRefreshPromise = null;
+    }
+  })();
+
+  inFlightRefreshPromise = refreshTask;
+  return refreshTask;
 }
 
 /**
