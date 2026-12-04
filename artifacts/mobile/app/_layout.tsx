@@ -4,7 +4,11 @@ import { Slot, useRouter, useSegments } from "expo-router";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useGetMyProfile, getGetMyProfileQueryKey, setBaseUrl } from "@workspace/api-client-react";
 import { storage } from "@/services/storage";
-import { isCalendarOAuthUrl, parseGoogleCalendarRedirect } from "@/services/googleAuth";
+import {
+  consumePendingNativeOAuthUrl,
+  isCalendarOAuthUrl,
+  parseGoogleCalendarRedirect,
+} from "@/services/googleAuth";
 import { SplashDotRing } from "@/components/motion/SplashDotRing";
 import { ObsidianFeedbackHost } from "@/components/ui/ObsidianFeedbackHost";
 import "@/services/backNavigation";
@@ -338,17 +342,21 @@ function AuthGate() {
     const handleCalendarCallbackUrl = async (urlOrHash?: string | null) => {
       if (!urlOrHash || !isCalendarOAuthUrl(urlOrHash)) return;
       const calConn = await parseGoogleCalendarRedirect(urlOrHash);
-      if (!calConn || !mounted) return;
+      if (!mounted) return;
       if (IS_WEB && typeof window !== "undefined") {
         try {
           const currentUrlParams = window.location.hash || window.location.search || "";
           if (
             window.history?.replaceState &&
-            (currentUrlParams.includes("access_token") || currentUrlParams.includes("code="))
+            (currentUrlParams.includes("access_token") ||
+              currentUrlParams.includes("code=") ||
+              currentUrlParams.includes("error="))
           ) {
             window.history.replaceState({}, document.title, window.location.pathname);
           }
-          window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
+          if (calConn) {
+            window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
+          }
         } catch {}
       }
       router.replace("/(tabs)/calendar" as any);
@@ -359,6 +367,10 @@ function AuthGate() {
     };
 
     if (IS_WEB && typeof window !== "undefined") {
+      const pendingNative = consumePendingNativeOAuthUrl();
+      if (pendingNative && isCalendarOAuthUrl(pendingNative)) {
+        handleCalendarCallbackUrl(pendingNative);
+      }
       const rawCallback = window.location.hash || window.location.search || "";
       if (isCalendarOAuthUrl(rawCallback)) {
         handleCalendarCallbackUrl(rawCallback);
