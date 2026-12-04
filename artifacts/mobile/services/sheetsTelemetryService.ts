@@ -41,7 +41,7 @@ export interface UserTelemetryPayload {
 
 export const LUMEN_APPS_SCRIPT_URL =
   process.env.EXPO_PUBLIC_SHEETS_WEBHOOK_URL ||
-  "https://script.google.com/macros/s/AKfycbzb0oFCj69iPiUtMkaD-IeBSKbkg34IFhTKjRn1YzKKqwv0shcxKOMmawl2V2NOu4VUZA/exec";
+  "https://script.google.com/macros/s/AKfycbyHOe87Eh-Fr6kO_LxiXJqgkx6u08N2nl0ViiXvojKE3u66X0gB5Jo1-YRING7wyf5-Xw/exec";
 
 const QUEUE_STORAGE_KEY = "lumen_pending_sheets_telemetry";
 
