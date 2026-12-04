@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { SplashDotRing } from "@/components/motion/SplashDotRing";
 import { storage } from "@/services/storage";
 import {
+  consumePendingNativeOAuthUrl,
   isCalendarOAuthUrl,
   parseGoogleAuthRedirect,
   parseGoogleCalendarRedirect,
@@ -28,10 +29,10 @@ export default function RootIndex() {
     const handleNativeOAuthEvent = async (e: any) => {
       const url = e?.detail;
       if (!url) return;
-      if (isCalendarOAuthUrl(url) && (url.includes("code=") || url.includes("access_token"))) {
+      if (isCalendarOAuthUrl(url)) {
         const calConn = await parseGoogleCalendarRedirect(url);
-        if (calConn && isMounted) {
-          if (typeof window !== "undefined") {
+        if (isMounted) {
+          if (calConn && typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
           }
           router.replace("/(tabs)/calendar" as any);
@@ -53,25 +54,28 @@ export default function RootIndex() {
 
     async function checkInitialRoute() {
       try {
-        // 1. Check for incoming Google OAuth Callback (authorization code or access/id token)
+        // 1. Check for incoming Google OAuth Callback (authorization code, error, or access/id token)
         if (Platform.OS === "web" && typeof window !== "undefined") {
+          const pendingNative = consumePendingNativeOAuthUrl();
           const hash = window.location.hash || "";
           const search = window.location.search || "";
-          const rawCallback = hash || search;
-          const hasCalendarCode = isCalendarOAuthUrl(rawCallback) && rawCallback.includes("code=");
+          const rawCallback = pendingNative || hash || search;
+          const isCalCallback = isCalendarOAuthUrl(rawCallback);
           if (
-            hasCalendarCode ||
+            isCalCallback ||
             hash.includes("access_token") ||
             hash.includes("id_token") ||
             search.includes("access_token")
           ) {
-            if (isCalendarOAuthUrl(rawCallback)) {
+            if (isCalCallback) {
               const calConn = await parseGoogleCalendarRedirect(rawCallback);
               if (window.history && window.history.replaceState) {
                 window.history.replaceState({}, document.title, window.location.pathname);
               }
-              if (calConn && isMounted) {
-                window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
+              if (isMounted) {
+                if (calConn) {
+                  window.dispatchEvent(new CustomEvent("lumenCalendarConnected", { detail: calConn }));
+                }
                 router.replace("/(tabs)/calendar" as any);
                 return;
               }
@@ -91,13 +95,13 @@ export default function RootIndex() {
           const initialUrl = await Linking.getInitialURL();
           if (
             initialUrl &&
-            ((isCalendarOAuthUrl(initialUrl) && initialUrl.includes("code=")) ||
+            (isCalendarOAuthUrl(initialUrl) ||
               initialUrl.includes("access_token") ||
               initialUrl.includes("id_token"))
           ) {
             if (isCalendarOAuthUrl(initialUrl)) {
-              const calConn = await parseGoogleCalendarRedirect(initialUrl);
-              if (calConn && isMounted) {
+              await parseGoogleCalendarRedirect(initialUrl);
+              if (isMounted) {
                 router.replace("/(tabs)/calendar" as any);
                 return;
               }

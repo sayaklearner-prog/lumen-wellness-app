@@ -85,7 +85,8 @@ public class MainActivity extends BridgeActivity {
                         @Override
                         public void run() {
                             String escaped = uriStr.replace("\\", "\\\\").replace("'", "\\'");
-                            String js = "window.dispatchEvent(new CustomEvent('googleOAuthRedirect', { detail: '" + escaped + "' }));";
+                            // Persist on window for cold-start mounts before React listeners attach, and dispatch live event
+                            String js = "window.__lumenPendingOAuthUrl = '" + escaped + "'; window.dispatchEvent(new CustomEvent('googleOAuthRedirect', { detail: '" + escaped + "' }));";
                             getBridge().getWebView().evaluateJavascript(js, null);
                         }
                     });

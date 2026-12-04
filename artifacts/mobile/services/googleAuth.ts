@@ -281,6 +281,35 @@ function emitCalendarSessionUpdated(conn: GoogleCalendarConnection | null): void
   }
 }
 
+function emitCalendarAuthError(message: string): void {
+  if (typeof window !== "undefined") {
+    try {
+      (window as any).__lumenPendingCalendarError = message;
+      window.dispatchEvent(new CustomEvent("lumenCalendarAuthError", { detail: message }));
+    } catch {}
+  }
+}
+
+export function consumePendingCalendarAuthError(): string | null {
+  if (typeof window === "undefined") return null;
+  const msg = (window as any).__lumenPendingCalendarError;
+  if (typeof msg === "string" && msg.length > 0) {
+    delete (window as any).__lumenPendingCalendarError;
+    return msg;
+  }
+  return null;
+}
+
+export function consumePendingNativeOAuthUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  const url = (window as any).__lumenPendingOAuthUrl;
+  if (typeof url === "string" && url.length > 0) {
+    delete (window as any).__lumenPendingOAuthUrl;
+    return url;
+  }
+  return null;
+}
+
 /**
  * Returns the configured redirect URI based on current runtime
  */
@@ -288,7 +317,11 @@ export function getGoogleRedirectUri(): string {
   if (Platform.OS === "web" && typeof window !== "undefined" && window.location?.origin) {
     const origin = window.location.origin.replace(/\/+$/, "");
     // If running in development web server or live hosted web (not Capacitor Android webview)
-    if (origin.includes("localhost:8081") || origin.includes("lumen-os-4e785")) {
+    if (
+      origin.includes("localhost:8081") ||
+      origin.includes("127.0.0.1:8081") ||
+      origin.includes("lumen-os-4e785")
+    ) {
       return origin;
     }
   }
@@ -313,6 +346,34 @@ export function buildGoogleOAuthUrl(customRedirectUri?: string): string {
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }
 
+function splitQueryAndHashParams(urlOrHash: string): {
+  queryParams: URLSearchParams;
+  hashParams: URLSearchParams;
+} {
+  let queryStr = "";
+  let hashStr = "";
+  const qIdx = urlOrHash.indexOf("?");
+  const hIdx = urlOrHash.indexOf("#");
+
+  if (qIdx !== -1) {
+    queryStr =
+      hIdx !== -1 && hIdx > qIdx
+        ? urlOrHash.substring(qIdx + 1, hIdx)
+        : urlOrHash.substring(qIdx + 1);
+  }
+  if (hIdx !== -1) {
+    hashStr = urlOrHash.substring(hIdx + 1);
+  }
+  if (qIdx === -1 && hIdx === -1) {
+    queryStr = urlOrHash;
+  }
+
+  return {
+    queryParams: new URLSearchParams(queryStr),
+    hashParams: new URLSearchParams(hashStr),
+  };
+}
+
 /**
  * Checks whether an OAuth redirect URL/hash belongs to Google Calendar linking
  * (as opposed to full app sign-in/sign-up).
@@ -320,14 +381,11 @@ export function buildGoogleOAuthUrl(customRedirectUri?: string): string {
 export function isCalendarOAuthUrl(urlOrHash: string): boolean {
   if (!urlOrHash) return false;
   try {
-    let hashOrQuery = urlOrHash;
-    if (urlOrHash.includes("#")) {
-      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("#") + 1);
-    } else if (urlOrHash.includes("?")) {
-      hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("?") + 1);
-    }
-    const params = new URLSearchParams(hashOrQuery);
-    return params.get("state") === CALENDAR_OAUTH_STATE;
+    const { queryParams, hashParams } = splitQueryAndHashParams(urlOrHash);
+    return (
+      queryParams.get("state") === CALENDAR_OAUTH_STATE ||
+      hashParams.get("state") === CALENDAR_OAUTH_STATE
+    );
   } catch {
     return false;
   }
@@ -406,19 +464,14 @@ export async function isEligibleForGoogleCalendar(): Promise<{
 }
 
 function extractCallbackParams(urlOrHash: string): URLSearchParams {
-  let hashOrQuery = urlOrHash;
-  if (urlOrHash.includes("?")) {
-    const q = urlOrHash.substring(urlOrHash.indexOf("?") + 1);
-    const qOnly = q.includes("#") ? q.substring(0, q.indexOf("#")) : q;
-    const qp = new URLSearchParams(qOnly);
-    if (qp.get("code") || qp.get("access_token") || qp.get("error")) {
-      return qp;
-    }
+  const { queryParams, hashParams } = splitQueryAndHashParams(urlOrHash);
+  if (queryParams.get("code") || queryParams.get("access_token") || queryParams.get("error")) {
+    return queryParams;
   }
-  if (urlOrHash.includes("#")) {
-    hashOrQuery = urlOrHash.substring(urlOrHash.indexOf("#") + 1);
+  if (hashParams.get("code") || hashParams.get("access_token") || hashParams.get("error")) {
+    return hashParams;
   }
-  return new URLSearchParams(hashOrQuery);
+  return queryParams;
 }
 
 async function finalizeCalendarConnection(options: {
@@ -471,11 +524,17 @@ export async function parseGoogleCalendarRedirect(
     if (!isCalendarOAuthUrl(urlOrHash)) return null;
 
     const eligibility = await isEligibleForGoogleCalendar();
-    if (!eligibility.eligible) return null;
+    if (!eligibility.eligible) {
+      emitCalendarAuthError("Please sign in with Email OTP or Google first before linking Calendar.");
+      return null;
+    }
 
     const params = extractCallbackParams(urlOrHash);
-    if (params.get("error")) {
-      console.warn("Google Calendar OAuth denied/error:", params.get("error"));
+    const oauthErr = params.get("error");
+    if (oauthErr) {
+      const desc = params.get("error_description") || oauthErr;
+      console.warn("Google Calendar OAuth denied/error:", desc);
+      emitCalendarAuthError(`Google Calendar authorization failed: ${desc}`);
       return null;
     }
 
@@ -491,13 +550,16 @@ export async function parseGoogleCalendarRedirect(
         try {
           const pkce = await consumePkceState();
           if (!pkce?.codeVerifier) {
-            console.warn("Missing PKCE verifier for Google Calendar code exchange.");
+            const msg = "Calendar OAuth session expired (missing PKCE verifier). Please tap Connect Google Calendar again.";
+            console.warn(msg);
+            emitCalendarAuthError(msg);
             return null;
           }
 
           const res = await postAppsScriptGcalJson<{
             success?: boolean;
             status?: string;
+            serverMisconfigured?: boolean;
             accessToken?: string;
             expiresAt?: number;
             refreshSessionToken?: string;
@@ -511,16 +573,16 @@ export async function parseGoogleCalendarRedirect(
           });
 
           if (!res.ok || !res.data?.accessToken) {
+            let reason =
+              res.data?.errorDescription ||
+              res.data?.error ||
+              "Could not exchange Google Calendar authorization code.";
             if (res.data?.status === "success" && !res.data?.accessToken) {
-              console.warn(
-                "Apps Script returned old telemetry response. Update Code.gs and deploy a New version."
-              );
-            } else {
-              console.warn(
-                "Apps Script Google Calendar exchange failed:",
-                res.data?.errorDescription || res.data?.error
-              );
+              reason =
+                "Apps Script backend is still running the old version. Paste updated Code.gs, add GOOGLE_CLIENT_SECRET, and deploy a New version.";
             }
+            console.warn("Apps Script Google Calendar exchange failed:", reason);
+            emitCalendarAuthError(reason);
             return null;
           }
 
@@ -538,6 +600,14 @@ export async function parseGoogleCalendarRedirect(
 
           completedCodeExchanges.set(code, connection);
           return connection;
+        } catch (netErr: any) {
+          const reason =
+            netErr?.name === "AbortError"
+              ? "Timed out contacting Lumen Apps Script server. Please try again."
+              : netErr?.message || "Network error completing Google Calendar connection.";
+          console.warn("Google Calendar code exchange exception:", reason);
+          emitCalendarAuthError(reason);
+          return null;
         } finally {
           inFlightCodeExchanges.delete(code);
         }

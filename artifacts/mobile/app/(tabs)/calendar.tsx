@@ -77,6 +77,7 @@ import { computeAndSaveDailySnapshot } from "@/services/dailyHealthMetrics";
 import {
   GoogleCalendarConnection,
   buildGoogleCalendarOAuthUrl,
+  consumePendingCalendarAuthError,
   disconnectGoogleCalendar,
   getCalendarConnection,
   getStoredGoogleUser,
@@ -516,9 +517,14 @@ export default function HealthCalendarScreen() {
     }, [router, showAiModal, showTaskModal])
   );
 
-  // Listen for Google Calendar OAuth completion & silent token refresh events
+  // Listen for Google Calendar OAuth completion, errors & silent token refresh events
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const pendingErr = consumePendingCalendarAuthError();
+    if (pendingErr) {
+      setStatusBanner({ text: pendingErr, tone: "warn" });
+      showToast("Google Calendar Connection", pendingErr, "error");
+    }
     const onConnected = (e: any) => {
       if (e?.detail) {
         setGcalConn(e.detail);
@@ -529,11 +535,18 @@ export default function HealthCalendarScreen() {
     const onSessionUpdated = (e: any) => {
       setGcalConn(e?.detail ?? null);
     };
+    const onAuthError = (e: any) => {
+      const msg = typeof e?.detail === "string" && e.detail ? e.detail : "Could not connect Google Calendar.";
+      setStatusBanner({ text: msg, tone: "warn" });
+      showToast("Google Calendar Connection", msg, "error");
+    };
     window.addEventListener("lumenCalendarConnected", onConnected);
     window.addEventListener("lumenCalendarSessionUpdated", onSessionUpdated);
+    window.addEventListener("lumenCalendarAuthError", onAuthError);
     return () => {
       window.removeEventListener("lumenCalendarConnected", onConnected);
       window.removeEventListener("lumenCalendarSessionUpdated", onSessionUpdated);
+      window.removeEventListener("lumenCalendarAuthError", onAuthError);
     };
   }, [triggerSync]);
 
