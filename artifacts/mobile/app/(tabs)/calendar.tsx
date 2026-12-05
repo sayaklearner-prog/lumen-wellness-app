@@ -882,12 +882,18 @@ export default function HealthCalendarScreen() {
       : undefined;
     const taskId = existing?.id || `task-${Date.now()}`;
     const rawTime = taskTime.trim();
-    const normalizedTime = /^\d{1,2}:\d{2}$/.test(rawTime)
-      ? rawTime.padStart(5, "0")
+    const hmMatch = rawTime.match(/^(\d{1,2}):(\d{2})$/);
+    const normalizedTime = hmMatch
+      ? `${String(Math.min(23, Math.max(0, Number(hmMatch[1])))).padStart(2, "0")}:${String(
+          Math.min(59, Math.max(0, Number(hmMatch[2])))
+        ).padStart(2, "0")}`
       : "09:00";
     const resolvedStartTime = taskAnytime ? undefined : normalizedTime;
     const enableAlarm = Boolean(taskAlarmEnabled && resolvedStartTime);
-    const effectiveDateKey = taskDateKey || existing?.scheduledDate || selectedDateKey;
+    const rawDateCandidate = taskDateKey || existing?.scheduledDate || selectedDateKey;
+    const effectiveDateKey = /^\d{4}-\d{2}-\d{2}$/.test(rawDateCandidate)
+      ? rawDateCandidate
+      : selectedDateKey;
     const effectiveSyncToGcal = calendarEligible ? taskSyncToGcal : false;
 
     let alarmId = existing?.alarmId;
