@@ -41,31 +41,86 @@ export interface GcalSyncSummary {
   error?: string;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 function getLocalTimeZone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    if (/^(UTC|[A-Za-z_]+\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)?)$/.test(tz)) {
+      return tz;
+    }
+    return "UTC";
   } catch {
     return "UTC";
   }
 }
 
+export function normalizeDateKey(rawDate?: string | null): string {
+  const raw = String(rawDate || "").trim();
+  const ymdMatch = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T|\s)/);
+  if (ymdMatch) {
+    const y = Number(ymdMatch[1]);
+    const m = Number(ymdMatch[2]);
+    const d = Number(ymdMatch[3]);
+    if (y >= 1970 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      const check = new Date(y, m - 1, d);
+      if (check.getFullYear() === y && check.getMonth() === m - 1 && check.getDate() === d) {
+        return `${y}-${pad2(m)}-${pad2(d)}`;
+      }
+    }
+    return formatDateKey(new Date());
+  }
+  if (raw) {
+    const parsed = new Date(raw);
+    if (!isNaN(parsed.getTime())) {
+      return formatDateKey(parsed);
+    }
+  }
+  return formatDateKey(new Date());
+}
+
+export function normalizeStartTime(rawTime?: string | null): string | undefined {
+  const raw = String(rawTime || "").trim();
+  if (!raw) return undefined;
+
+  const amPmMatch = raw.match(/^(\d{1,2}):(\d{2})\s*(am|pm)$/i);
+  if (amPmMatch) {
+    let hh = Number(amPmMatch[1]);
+    const mm = Math.min(59, Math.max(0, Number(amPmMatch[2])));
+    const meridiem = amPmMatch[3]!.toLowerCase();
+    if (hh === 12) hh = 0;
+    if (meridiem === "pm") hh += 12;
+    hh = Math.min(23, Math.max(0, hh));
+    return `${pad2(hh)}:${pad2(mm)}`;
+  }
+
+  const hhmmMatch = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (hhmmMatch) {
+    const hh = Math.min(23, Math.max(0, Number(hhmmMatch[1])));
+    const mm = Math.min(59, Math.max(0, Number(hhmmMatch[2])));
+    return `${pad2(hh)}:${pad2(mm)}`;
+  }
+
+  return undefined;
+}
+
 export function addDaysToDateKey(dateKey: string, deltaDays: number): string {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  const dt = new Date(y, (m || 1) - 1, (d || 1) + deltaDays);
+  const safeKey = normalizeDateKey(dateKey);
+  const [y, m, d] = safeKey.split("-").map(Number);
+  const dt = new Date(y!, m! - 1, d! + deltaDays);
   return formatDateKey(dt);
 }
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
 function toLocalRfc3339(date: Date): string {
-  const tzOffsetMin = -date.getTimezoneOffset();
+  const safe = isNaN(date.getTime()) ? new Date() : date;
+  const tzOffsetMin = -safe.getTimezoneOffset();
   const sign = tzOffsetMin >= 0 ? "+" : "-";
   const absMin = Math.abs(tzOffsetMin);
   const offH = pad2(Math.floor(absMin / 60));
   const offM = pad2(absMin % 60);
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:00${sign}${offH}:${offM}`;
+  return `${safe.getFullYear()}-${pad2(safe.getMonth() + 1)}-${pad2(safe.getDate())}T${pad2(safe.getHours())}:${pad2(safe.getMinutes())}:00${sign}${offH}:${offM}`;
 }
 
 function parseTaskDateTimeBounds(
@@ -73,10 +128,21 @@ function parseTaskDateTimeBounds(
   startTime: string,
   durationMinutes: number
 ): { startDateTime: string; endDateTime: string; timeZone: string } {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  const [hh, mm] = startTime.split(":").map(Number);
-  const start = new Date(y, (m || 1) - 1, d || 1, hh || 9, mm || 0, 0);
-  const end = new Date(start.getTime() + Math.max(10, durationMinutes || 30) * 60000);
+  const safeDate = normalizeDateKey(dateKey);
+  const safeTime = normalizeStartTime(startTime) || "09:00";
+  const [y, m, d] = safeDate.split("-").map(Number);
+  const [hh, mm] = safeTime.split(":").map(Number);
+  const parsedDur = Number(durationMinutes);
+  const safeDur =
+    Number.isFinite(parsedDur) && parsedDur > 0
+      ? Math.min(720, Math.max(10, Math.round(parsedDur)))
+      : 30;
+
+  let start = new Date(y!, m! - 1, d!, Number.isFinite(hh) ? hh! : 9, Number.isFinite(mm) ? mm! : 0, 0);
+  if (isNaN(start.getTime())) {
+    start = new Date();
+  }
+  const end = new Date(start.getTime() + safeDur * 60000);
   return {
     startDateTime: toLocalRfc3339(start),
     endDateTime: toLocalRfc3339(end),
@@ -258,7 +324,7 @@ export async function ensureLumenHealthCalendar(
   };
 }
 
-function buildTaskEventBody(task: PlannerTaskRecord) {
+function buildTaskEventBody(task: PlannerTaskRecord, isPatch: boolean = false) {
   const titlePrefix = task.completed ? "✓ " : "";
   const categoryLabel = task.category.charAt(0).toUpperCase() + task.category.slice(1);
   const notesParts = [
@@ -266,6 +332,9 @@ function buildTaskEventBody(task: PlannerTaskRecord) {
     `Lumen Category: ${categoryLabel} • Priority: ${task.priority.toUpperCase()}`,
     task.completed ? "Status: Completed" : "Status: Scheduled",
   ].filter(Boolean);
+
+  const safeDate = normalizeDateKey(task.scheduledDate);
+  const safeTime = normalizeStartTime(task.startTime);
 
   const base: Record<string, any> = {
     summary: `${titlePrefix}${task.title}`,
@@ -280,17 +349,27 @@ function buildTaskEventBody(task: PlannerTaskRecord) {
     },
   };
 
-  if (task.startTime) {
+  if (safeTime) {
     const { startDateTime, endDateTime, timeZone } = parseTaskDateTimeBounds(
-      task.scheduledDate,
-      task.startTime,
+      safeDate,
+      safeTime,
       task.durationMinutes
     );
-    base.start = { dateTime: startDateTime, timeZone };
-    base.end = { dateTime: endDateTime, timeZone };
+    // Explicitly null out `date` on PATCH so switching all-day -> timed never leaves both fields set
+    base.start = isPatch
+      ? { dateTime: startDateTime, timeZone, date: null }
+      : { dateTime: startDateTime, timeZone };
+    base.end = isPatch
+      ? { dateTime: endDateTime, timeZone, date: null }
+      : { dateTime: endDateTime, timeZone };
   } else {
-    base.start = { date: task.scheduledDate };
-    base.end = { date: addDaysToDateKey(task.scheduledDate, 1) };
+    const nextDay = addDaysToDateKey(safeDate, 1);
+    base.start = isPatch
+      ? { date: safeDate, dateTime: null, timeZone: null }
+      : { date: safeDate };
+    base.end = isPatch
+      ? { date: nextDay, dateTime: null, timeZone: null }
+      : { date: nextDay };
   }
 
   return base;
@@ -317,27 +396,28 @@ export async function pushTaskToGoogleCalendar(
     targetCalId = task.gcalCalendarId || conn.healthCalendarId;
   }
 
-  const body = buildTaskEventBody(task);
+  const postBody = buildTaskEventBody(task, false);
   let remote: any;
 
   if (task.gcalEventId) {
+    const patchBody = buildTaskEventBody(task, true);
     try {
       remote = await gcalRequest(
         conn,
         `/calendars/${encodeURIComponent(targetCalId)}/events/${encodeURIComponent(task.gcalEventId)}`,
         {
           method: "PATCH",
-          body: JSON.stringify(body),
+          body: JSON.stringify(patchBody),
         }
       );
     } catch (err: any) {
-      if (err?.status === 404 || err?.status === 410) {
+      if (err?.status === 400 || err?.status === 404 || err?.status === 410) {
         remote = await gcalRequest(
           conn,
           `/calendars/${encodeURIComponent(targetCalId)}/events`,
           {
             method: "POST",
-            body: JSON.stringify(body),
+            body: JSON.stringify(postBody),
           }
         );
       } else {
@@ -350,7 +430,7 @@ export async function pushTaskToGoogleCalendar(
       `/calendars/${encodeURIComponent(targetCalId)}/events`,
       {
         method: "POST",
-        body: JSON.stringify(body),
+        body: JSON.stringify(postBody),
       }
     );
   }
@@ -398,11 +478,12 @@ export async function syncDailyHealthDigestToGcal(
   dateKey: string = formatDateKey(),
   connInput?: GoogleCalendarConnection
 ): Promise<boolean> {
+  const safeDateKey = normalizeDateKey(dateKey);
   const baseConn = await resolveConnection(connInput);
   const { calendarId: healthCalId, connection } = await ensureLumenHealthCalendar(baseConn);
 
   const [snapshot, profile] = await Promise.all([
-    computeAndSaveDailySnapshot(dateKey),
+    computeAndSaveDailySnapshot(safeDateKey),
     getProfileState(),
   ]);
 
@@ -419,7 +500,7 @@ export async function syncDailyHealthDigestToGcal(
 
   const summary = `Lumen Health: ${scoreStr} • ${stepsStr} Steps • ${sleepStr} Sleep`;
   const description = [
-    `LUMEN HEALTH OS — DAILY BIOMETRIC DIGEST (${dateKey})`,
+    `LUMEN HEALTH OS — DAILY BIOMETRIC DIGEST (${safeDateKey})`,
     `────────────────────────────────────────`,
     `• Wellness Score:   ${scoreStr}`,
     `• Daily Steps:      ${stepsStr} / ${stepTarget.toLocaleString()} steps (${snapshot.distanceKm.toFixed(2)} km • ${Math.round(snapshot.activeCalories)} kcal active)`,
@@ -435,44 +516,64 @@ export async function syncDailyHealthDigestToGcal(
     .filter((line) => line !== null)
     .join("\n");
 
-  const payload = {
+  const nextDayKey = addDaysToDateKey(safeDateKey, 1);
+  const buildDigestPayload = (isPatch: boolean) => ({
     summary,
     description,
-    start: { date: dateKey },
-    end: { date: addDaysToDateKey(dateKey, 1) },
+    start: isPatch
+      ? { date: safeDateKey, dateTime: null, timeZone: null }
+      : { date: safeDateKey },
+    end: isPatch
+      ? { date: nextDayKey, dateTime: null, timeZone: null }
+      : { date: nextDayKey },
     transparency: "transparent",
     extendedProperties: {
       private: {
-        lumenDigestDate: dateKey,
+        lumenDigestDate: safeDateKey,
       },
     },
-  };
+  });
 
   // Lookup existing digest event for this exact date (idempotent update, no spam)
   const search = await gcalRequest<{ items?: any[] }>(
     connection,
-    `/calendars/${encodeURIComponent(healthCalId)}/events?privateExtendedProperty=${encodeURIComponent(`lumenDigestDate=${dateKey}`)}&singleEvents=true`
+    `/calendars/${encodeURIComponent(healthCalId)}/events?privateExtendedProperty=${encodeURIComponent(`lumenDigestDate=${safeDateKey}`)}&singleEvents=true`
   );
   const existing = Array.isArray(search?.items)
     ? search.items.find((it) => it.status !== "cancelled")
     : null;
 
   if (existing?.id) {
-    await gcalRequest(
-      connection,
-      `/calendars/${encodeURIComponent(healthCalId)}/events/${encodeURIComponent(existing.id)}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(payload),
+    try {
+      await gcalRequest(
+        connection,
+        `/calendars/${encodeURIComponent(healthCalId)}/events/${encodeURIComponent(existing.id)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(buildDigestPayload(true)),
+        }
+      );
+    } catch (err: any) {
+      if (err?.status === 400 || err?.status === 404 || err?.status === 410) {
+        await gcalRequest(
+          connection,
+          `/calendars/${encodeURIComponent(healthCalId)}/events`,
+          {
+            method: "POST",
+            body: JSON.stringify(buildDigestPayload(false)),
+          }
+        );
+      } else {
+        throw err;
       }
-    );
+    }
   } else {
     await gcalRequest(
       connection,
       `/calendars/${encodeURIComponent(healthCalId)}/events`,
       {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify(buildDigestPayload(false)),
       }
     );
   }
@@ -494,9 +595,12 @@ function mapRawGcalEvent(
   const startIso = ev.start?.dateTime || (ev.start?.date ? `${ev.start.date}T00:00:00` : "");
   const endIso = ev.end?.dateTime || (ev.end?.date ? `${ev.end.date}T23:59:59` : startIso);
 
-  let dateKey = ev.start?.date || "";
+  let dateKey = ev.start?.date ? normalizeDateKey(ev.start.date) : "";
   if (!dateKey && ev.start?.dateTime) {
-    dateKey = formatDateKey(new Date(ev.start.dateTime));
+    const dt = new Date(ev.start.dateTime);
+    if (!isNaN(dt.getTime())) {
+      dateKey = formatDateKey(dt);
+    }
   }
   if (!dateKey) return null;
 
@@ -537,10 +641,18 @@ export async function pullAndReconcileGoogleCalendar(
   const { calendarId: healthCalId, connection, allCalendars } =
     await ensureLumenHealthCalendar(baseConn);
 
-  const [sy, sm, sd] = startDateKey.split("-").map(Number);
-  const [ey, em, ed] = endDateKey.split("-").map(Number);
-  const timeMin = encodeURIComponent(new Date(sy, (sm || 1) - 1, sd || 1, 0, 0, 0).toISOString());
-  const timeMax = encodeURIComponent(new Date(ey, (em || 1) - 1, ed || 1, 23, 59, 59).toISOString());
+  const safeRangeStart = normalizeDateKey(startDateKey);
+  let safeRangeEnd = normalizeDateKey(endDateKey);
+  if (safeRangeEnd < safeRangeStart) {
+    safeRangeEnd = addDaysToDateKey(safeRangeStart, 35);
+  }
+
+  const [sy, sm, sd] = safeRangeStart.split("-").map(Number);
+  const [ey, em, ed] = safeRangeEnd.split("-").map(Number);
+  const startBoundsDt = new Date(sy!, sm! - 1, sd!, 0, 0, 0);
+  const endBoundsDt = new Date(ey!, em! - 1, ed!, 23, 59, 59);
+  const timeMin = encodeURIComponent(startBoundsDt.toISOString());
+  const timeMax = encodeURIComponent(endBoundsDt.toISOString());
 
   interface TargetCalendar {
     id: string;
@@ -645,7 +757,7 @@ export async function pullAndReconcileGoogleCalendar(
     throw authError;
   }
 
-  await replaceCachedGcalEventsForRange(startDateKey, endDateKey, combinedCached);
+  await replaceCachedGcalEventsForRange(safeRangeStart, safeRangeEnd, combinedCached);
 
   // Two-way reconciliation for local synced tasks inside the pulled window
   const rawByEventId = new Map<string, any>();
@@ -653,7 +765,7 @@ export async function pullAndReconcileGoogleCalendar(
     if (ev?.id) rawByEventId.set(ev.id, ev);
   }
 
-  const localTasks = await getPlannerTasksForRange(startDateKey, endDateKey, false);
+  const localTasks = await getPlannerTasksForRange(safeRangeStart, safeRangeEnd, false);
   let reconciledCount = 0;
 
   for (const task of localTasks) {
@@ -706,15 +818,19 @@ export async function pullAndReconcileGoogleCalendar(
 
       if (remote.start?.dateTime) {
         const sDt = new Date(remote.start.dateTime);
-        scheduledDate = formatDateKey(sDt);
-        startTime = `${pad2(sDt.getHours())}:${pad2(sDt.getMinutes())}`;
-        if (remote.end?.dateTime) {
-          const eDt = new Date(remote.end.dateTime);
-          const diffMin = Math.round((eDt.getTime() - sDt.getTime()) / 60000);
-          if (diffMin >= 5 && diffMin <= 720) durationMinutes = diffMin;
+        if (!isNaN(sDt.getTime())) {
+          scheduledDate = formatDateKey(sDt);
+          startTime = `${pad2(sDt.getHours())}:${pad2(sDt.getMinutes())}`;
+          if (remote.end?.dateTime) {
+            const eDt = new Date(remote.end.dateTime);
+            if (!isNaN(eDt.getTime())) {
+              const diffMin = Math.round((eDt.getTime() - sDt.getTime()) / 60000);
+              if (diffMin >= 5 && diffMin <= 720) durationMinutes = diffMin;
+            }
+          }
         }
       } else if (remote.start?.date) {
-        scheduledDate = remote.start.date;
+        scheduledDate = normalizeDateKey(remote.start.date);
         startTime = undefined;
       }
 
@@ -756,15 +872,30 @@ export async function runFullCalendarSync(
     // 1. Flush pending local task deletions & pushes
     const pending = await getPendingSyncPlannerTasks();
     let pushedTasks = 0;
+    let firstTaskError: string | undefined;
 
     for (const task of pending) {
-      if (task.syncStatus === "pending_delete") {
-        await deleteTaskFromGoogleCalendar(task, connection);
-        await deletePlannerTask(task.id);
-        pushedTasks++;
-      } else if (task.syncStatus === "pending_push" && task.syncToGcal) {
-        await pushTaskToGoogleCalendar(task, connection);
-        pushedTasks++;
+      try {
+        if (task.syncStatus === "pending_delete") {
+          await deleteTaskFromGoogleCalendar(task, connection);
+          await deletePlannerTask(task.id);
+          pushedTasks++;
+        } else if (task.syncStatus === "pending_push" && task.syncToGcal) {
+          await pushTaskToGoogleCalendar(task, connection);
+          pushedTasks++;
+        }
+      } catch (taskErr: any) {
+        if (
+          taskErr instanceof GcalAuthExpiredError ||
+          taskErr?.name === "GcalAuthExpiredError" ||
+          taskErr?.name === "GcalTransientRefreshError"
+        ) {
+          throw taskErr;
+        }
+        console.warn("Task sync error:", task.id, taskErr?.message);
+        if (!firstTaskError) {
+          firstTaskError = taskErr?.message || "A task could not sync to Google Calendar.";
+        }
       }
     }
 
@@ -792,6 +923,7 @@ export async function runFullCalendarSync(
       reconciledTasks: pullRes.reconciledCount,
       syncedDigest,
       tokenExpired: false,
+      ...(firstTaskError ? { error: firstTaskError } : {}),
     };
   } catch (err: any) {
     if (err instanceof GcalAuthExpiredError || err?.name === "GcalAuthExpiredError") {
